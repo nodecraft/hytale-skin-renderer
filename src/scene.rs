@@ -1,9 +1,10 @@
 //! Scene graph construction and transformation handling
 
-use glam::Mat4;
-use crate::models::{BlockyModel, Node, Shape, ShapeType};
-use crate::math::{build_transform_with_offset, multiply_transforms};
+use crate::animation::AnimationPose;
 use crate::error::Result;
+use crate::math::{build_transform_with_offset, multiply_transforms};
+use crate::models::{BlockyModel, Node, Shape, ShapeType};
+use glam::Mat4;
 
 /// A scene node with its transformation matrix
 #[derive(Debug, Clone)]
@@ -49,7 +50,7 @@ impl Default for JointSpacingConfig {
         Self {
             enabled: false,
             auto_detect: true,  // Use auto-detection by default when enabled
-            extra_spacing: 0.0,  // No extra gap, just eliminate overlap
+            extra_spacing: 0.0, // No extra gap, just eliminate overlap
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 0.0,
             thigh_to_calf: 12.0,
@@ -101,13 +102,37 @@ impl SceneGraph {
         let mut nodes = Vec::new();
 
         for node in &model.nodes {
-            let scene_node = build_scene_node(node, Mat4::IDENTITY, None, config)?;
+            let scene_node = build_scene_node(node, Mat4::IDENTITY, None, config, None)?;
             nodes.push(scene_node);
         }
 
         Ok(SceneGraph { nodes })
     }
-    
+
+    /// Build a scene graph with animation pose applied
+    ///
+    /// # Arguments
+    /// * `model` - The blockymodel to build from
+    /// * `pose` - Animation pose data to apply (position and orientation deltas)
+    /// * `config` - Optional joint spacing configuration
+    ///
+    /// # Returns
+    /// A scene graph with the pose applied to all animated nodes
+    pub fn from_blockymodel_with_pose(
+        model: &BlockyModel,
+        pose: &AnimationPose,
+        config: Option<&JointSpacingConfig>,
+    ) -> Result<Self> {
+        let mut nodes = Vec::new();
+
+        for node in &model.nodes {
+            let scene_node = build_scene_node(node, Mat4::IDENTITY, None, config, Some(pose))?;
+            nodes.push(scene_node);
+        }
+
+        Ok(SceneGraph { nodes })
+    }
+
     /// Get all visible nodes with shapes (flattened)
     pub fn get_visible_shapes(&self) -> Vec<(&SceneNode, Mat4)> {
         let mut result = Vec::new();
@@ -146,18 +171,18 @@ fn calculate_y_overlap(parent_shape: &Shape, child_node: &Node) -> f32 {
     // Get parent bounds in parent's local space
     let parent_bounds = match calculate_shape_y_bounds(parent_shape) {
         Some(bounds) => bounds,
-        None => return 0.0,  // Parent has no bounds
+        None => return 0.0, // Parent has no bounds
     };
 
     // Get child bounds in child's local space
     let child_shape = match &child_node.shape {
         Some(shape) => shape,
-        None => return 0.0,  // Child has no shape
+        None => return 0.0, // Child has no shape
     };
 
     let child_bounds = match calculate_shape_y_bounds(child_shape) {
         Some(bounds) => bounds,
-        None => return 0.0,  // Child has no bounds
+        None => return 0.0, // Child has no bounds
     };
 
     // Calculate in parent's coordinate space for easier comparison
@@ -188,7 +213,7 @@ fn calculate_joint_spacing(
 
     let parent = match parent_node {
         Some(p) => p,
-        None => return 0.0,  // No parent, no spacing
+        None => return 0.0, // No parent, no spacing
     };
 
     // Check for manual override first (highest priority)
@@ -201,7 +226,7 @@ fn calculate_joint_spacing(
     if config.auto_detect {
         let parent_shape = match &parent.shape {
             Some(shape) => shape,
-            None => return 0.0,  // Parent has no shape
+            None => return 0.0, // Parent has no shape
         };
 
         let overlap = calculate_y_overlap(parent_shape, child_node);
@@ -210,6 +235,20 @@ fn calculate_joint_spacing(
 
     // Legacy mode: pattern-based with hardcoded values
     calculate_joint_spacing_legacy(&parent.name, &child_node.name, config)
+}
+
+/// Multiply two quaternions (Hamilton product)
+/// Result = q1 * q2 (apply q2's rotation then q1's rotation)
+fn multiply_quaternions(
+    q1: &crate::models::Quaternion,
+    q2: &crate::models::Quaternion,
+) -> crate::models::Quaternion {
+    crate::models::Quaternion {
+        w: q1.w * q2.w - q1.x * q2.x - q1.y * q2.y - q1.z * q2.z,
+        x: q1.w * q2.x + q1.x * q2.w + q1.y * q2.z - q1.z * q2.y,
+        y: q1.w * q2.y - q1.x * q2.z + q1.y * q2.w + q1.z * q2.x,
+        z: q1.w * q2.z + q1.x * q2.y - q1.y * q2.x + q1.z * q2.w,
+    }
 }
 
 /// Legacy pattern-based spacing (for backward compatibility)
@@ -257,46 +296,112 @@ fn build_scene_node(
     parent_transform: Mat4,
     parent_node: Option<&Node>,
     config: Option<&JointSpacingConfig>,
+    pose: Option<&AnimationPose>,
 ) -> Result<SceneNode> {
     // #region agent log
     use std::fs::OpenOptions;
     use std::io::Write;
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(".cursor/debug.log") {
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(".cursor/debug.log")
+    {
         let parent_pos = parent_transform.w_axis.truncate();
-        let _ = writeln!(file, r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"E","location":"scene.rs:build_scene_node","message":"Building node","data":{{"nodeName":"{}","nodePos":"[{:.2},{:.2},{:.2}]","parentTransformPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-            node.name, node.position.x, node.position.y, node.position.z,
-            parent_pos.x, parent_pos.y, parent_pos.z,
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+        let _ = writeln!(
+            file,
+            r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"E","location":"scene.rs:build_scene_node","message":"Building node","data":{{"nodeName":"{}","nodePos":"[{:.2},{:.2},{:.2}]","parentTransformPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
+            node.name,
+            node.position.x,
+            node.position.y,
+            node.position.z,
+            parent_pos.x,
+            parent_pos.y,
+            parent_pos.z,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        );
     }
     // #endregion
 
-    // Build transform for this node
+    // Get pose deltas for this node if available
+    let (position_delta, orientation_delta) = if let Some(p) = pose {
+        if let Some(node_pose) = p.get(&node.name) {
+            (node_pose.position_delta, node_pose.orientation_delta)
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+
+    // Apply position delta from animation
+    let final_position = if let Some(delta) = position_delta {
+        Vector3 {
+            x: node.position.x + delta.x,
+            y: node.position.y + delta.y,
+            z: node.position.z + delta.z,
+        }
+    } else {
+        node.position
+    };
+
+    // Apply orientation delta from animation (quaternion multiplication)
+    let final_orientation = if let Some(delta) = orientation_delta {
+        multiply_quaternions(&node.orientation, &delta)
+    } else {
+        node.orientation
+    };
+
+    // Build transform for this node with pose-adjusted values
     let node_transform = build_transform_with_offset(
-        node.position,
-        node.orientation,
-        Vector3 { x: 1.0, y: 1.0, z: 1.0 }, // Base scale
+        final_position,
+        final_orientation,
+        Vector3 {
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+        }, // Base scale
         Vector3::zero(), // Offset applied later if shape exists
     );
 
     // Combine with parent transform
     let mut world_transform = multiply_transforms(parent_transform, node_transform);
 
-    // Apply joint spacing if configured
-    let spacing = calculate_joint_spacing(parent_node, node, config);
-    if spacing > 0.0 {
-        use glam::Vec3;
-        world_transform = world_transform * Mat4::from_translation(Vec3::new(0.0, -spacing, 0.0));
+    // Apply joint spacing only when NO animation pose is provided
+    // When animation is used, the pose naturally handles body part positioning
+    if pose.is_none() {
+        let spacing = calculate_joint_spacing(parent_node, node, config);
+        if spacing > 0.0 {
+            use glam::Vec3;
+            world_transform =
+                world_transform * Mat4::from_translation(Vec3::new(0.0, -spacing, 0.0));
+        }
     }
-    
+
     // #region agent log
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(".cursor/debug.log") {
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(".cursor/debug.log")
+    {
         let world_pos = world_transform.w_axis.truncate();
-        let _ = writeln!(file, r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"E","location":"scene.rs:build_scene_node","message":"World transform calculated","data":{{"nodeName":"{}","worldPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-            node.name, world_pos.x, world_pos.y, world_pos.z,
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+        let _ = writeln!(
+            file,
+            r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"E","location":"scene.rs:build_scene_node","message":"World transform calculated","data":{{"nodeName":"{}","worldPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
+            node.name,
+            world_pos.x,
+            world_pos.y,
+            world_pos.z,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        );
     }
     // #endregion
-    
+
     // Process shape if present
     let shape = if let Some(ref s) = node.shape {
         // Apply shape offset to transform
@@ -308,43 +413,77 @@ fn build_scene_node(
     } else {
         None
     };
-    
-    // NOTE: Shape offset is now applied in geometry generation, not in the transform.
-    // Shape stretch should also be applied in geometry generation, not in the transform.
-    // The transform stored in the node should be world_transform (position/orientation only),
-    // so that child positions are calculated correctly relative to the parent's position.
-    
+
+    // NOTE: Shape stretch is applied in geometry generation, not in the transform.
+    // However, shape OFFSET affects where children are positioned - children are positioned
+    // relative to the parent's SHAPE CENTER (pivot + offset), not the pivot itself.
+    // This matches the Blockbench plugin behavior (blockymodel.ts lines 517-524).
+
+    // Calculate transform for positioning children (includes parent's shape offset)
+    let parent_offset = if let Some(ref s) = node.shape {
+        glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+    } else {
+        glam::Vec3::ZERO
+    };
+    let child_parent_transform = world_transform * Mat4::from_translation(parent_offset);
+
     // Recursively build children
-    // IMPORTANT: Pass world_transform (position/orientation only), not a transform with stretch.
-    // Shape transformations (offset/stretch) should not affect children.
     let mut children = Vec::new();
     for child in &node.children {
         // #region agent log
         use std::fs::OpenOptions;
         use std::io::Write;
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(".cursor/debug.log") {
-            let _ = writeln!(file, r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"scene.rs:build_scene_node","message":"Building child node","data":{{"parentName":"{}","childName":"{}","parentWorldTransform":"[{:.2},{:.2},{:.2}]","childLocalPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-                node.name, child.name,
-                world_transform.w_axis.truncate().x, world_transform.w_axis.truncate().y, world_transform.w_axis.truncate().z,
-                child.position.x, child.position.y, child.position.z,
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(".cursor/debug.log")
+        {
+            let child_parent_pos = child_parent_transform.w_axis.truncate();
+            let _ = writeln!(
+                file,
+                r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"scene.rs:build_scene_node","message":"Building child node","data":{{"parentName":"{}","childName":"{}","parentShapeCenter":"[{:.2},{:.2},{:.2}]","childLocalPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
+                node.name,
+                child.name,
+                child_parent_pos.x,
+                child_parent_pos.y,
+                child_parent_pos.z,
+                child.position.x,
+                child.position.y,
+                child.position.z,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis()
+            );
         }
         // #endregion
 
-        let child_node = build_scene_node(child, world_transform, Some(node), config)?;
-        
+        let child_node = build_scene_node(child, child_parent_transform, Some(node), config, pose)?;
+
         // #region agent log
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(".cursor/debug.log") {
-            let _ = writeln!(file, r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"scene.rs:build_scene_node","message":"Child node built","data":{{"childName":"{}","childFinalTransform":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(".cursor/debug.log")
+        {
+            let _ = writeln!(
+                file,
+                r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"scene.rs:build_scene_node","message":"Child node built","data":{{"childName":"{}","childFinalTransform":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
                 child_node.name,
-                child_node.transform.w_axis.truncate().x, child_node.transform.w_axis.truncate().y, child_node.transform.w_axis.truncate().z,
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+                child_node.transform.w_axis.truncate().x,
+                child_node.transform.w_axis.truncate().y,
+                child_node.transform.w_axis.truncate().z,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis()
+            );
         }
         // #endregion
-        
+
         children.push(child_node);
     }
-    
+
     Ok(SceneNode {
         id: node.id.clone(),
         name: node.name.clone(),
@@ -362,13 +501,13 @@ fn collect_visible_shapes<'a>(
     // node.transform already contains the complete world transform (including all ancestors)
     // built in build_scene_node, so we use it directly without multiplying.
     // The transform parameter is kept for API consistency but not used.
-    
+
     if let Some(ref shape) = node.shape {
         if shape.visible {
             result.push((node, node.transform));
         }
     }
-    
+
     for child in &node.children {
         // Pass node.transform (which is already the world transform) for consistency,
         // though it's not actually used since child.transform is also a world transform.
@@ -399,10 +538,10 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         assert_eq!(scene.nodes.len(), 1);
         assert_eq!(scene.nodes[0].name, "Root");
     }
@@ -438,10 +577,10 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         assert_eq!(scene.nodes.len(), 1);
         assert_eq!(scene.nodes[0].children.len(), 1);
         assert_eq!(scene.nodes[0].children[0].name, "Child");
@@ -472,15 +611,15 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         // Child's world position should be parent + child local position
         let child = &scene.nodes[0].children[0];
         let origin = Vector3::zero();
         let world_pos = crate::math::transform_point(child.transform, origin);
-        
+
         // Should be at parent position + child position
         assert!((world_pos.x - 11.0).abs() < 0.1);
         assert!((world_pos.y - 22.0).abs() < 0.1);
@@ -533,10 +672,10 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         let visible_shapes = scene.get_visible_shapes();
         assert_eq!(visible_shapes.len(), 1);
         assert_eq!(visible_shapes[0].0.name, "Visible");
@@ -574,14 +713,14 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         let child = &scene.nodes[0].children[0].children[0];
         let origin = Vector3::zero();
         let world_pos = crate::math::transform_point(child.transform, origin);
-        
+
         // Should be at 100 + 10 + 1 = 111
         assert!((world_pos.x - 111.0).abs() < 0.1);
     }
@@ -613,10 +752,10 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         // Stretch should be stored in shape, transform should account for it
         let node = &scene.nodes[0];
         assert!(node.shape.is_some());
@@ -653,20 +792,20 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         let node = &scene.nodes[0];
         let origin = Vector3::zero();
         let world_pos = crate::math::transform_point(node.transform, origin);
-        
+
         // Transform should NOT include offset (offset is applied in geometry generation)
         // Node is at (0,0,0), so transform should be at (0,0,0)
         assert!((world_pos.x - 0.0).abs() < 0.1);
         assert!((world_pos.y - 0.0).abs() < 0.1);
         assert!((world_pos.z - 0.0).abs() < 0.1);
-        
+
         // Verify offset is stored in shape (will be applied during geometry generation)
         if let Some(ref shape) = node.shape {
             assert!((shape.offset.x - 5.0).abs() < 0.1);
@@ -676,8 +815,9 @@ mod tests {
     }
 
     #[test]
-    fn test_shape_transforms_dont_affect_children() {
-        // Test that shape offset and stretch don't affect child node positions
+    fn test_children_positioned_relative_to_parent_shape_center() {
+        // Test that children are positioned relative to parent's shape CENTER (pivot + offset)
+        // This matches Blockbench plugin behavior (blockymodel.ts lines 517-524)
         let json = r#"
         {
             "nodes": [
@@ -711,35 +851,64 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         let child = &scene.nodes[0].children[0];
         let origin = Vector3::zero();
         let world_pos = crate::math::transform_point(child.transform, origin);
-        
-        // Child should be at its own position (5, 5, 5), NOT affected by parent's shape offset (10, 20, 30)
-        // Shape offset should only affect the parent's geometry, not child positions
-        assert!((world_pos.x - 5.0).abs() < 0.1, "Child X should be 5, not affected by parent shape offset");
-        assert!((world_pos.y - 5.0).abs() < 0.1, "Child Y should be 5, not affected by parent shape offset");
-        assert!((world_pos.z - 5.0).abs() < 0.1, "Child Z should be 5, not affected by parent shape offset");
-        
-        // Parent's transform should NOT include shape offset (offset is applied in geometry generation)
+
+        // Child should be at parent_shape_center + child_position
+        // Parent shape center = parent_position + offset = (0,0,0) + (10,20,30) = (10,20,30)
+        // Child world position = (10,20,30) + (5,5,5) = (15,25,35)
+        assert!(
+            (world_pos.x - 15.0).abs() < 0.1,
+            "Child X should be 15 (parent offset 10 + child pos 5)"
+        );
+        assert!(
+            (world_pos.y - 25.0).abs() < 0.1,
+            "Child Y should be 25 (parent offset 20 + child pos 5)"
+        );
+        assert!(
+            (world_pos.z - 35.0).abs() < 0.1,
+            "Child Z should be 35 (parent offset 30 + child pos 5)"
+        );
+
+        // Parent's stored transform should NOT include shape offset (offset is applied in geometry generation)
+        // But children use parent's shape center for positioning
         let parent = &scene.nodes[0];
         let parent_origin = Vector3::zero();
         let parent_world_pos = crate::math::transform_point(parent.transform, parent_origin);
-        
-        // Transform should be at node position (0,0,0), not offset
-        assert!((parent_world_pos.x - 0.0).abs() < 0.1, "Parent transform should be at node position, offset applied in geometry");
-        assert!((parent_world_pos.y - 0.0).abs() < 0.1, "Parent transform should be at node position, offset applied in geometry");
-        assert!((parent_world_pos.z - 0.0).abs() < 0.1, "Parent transform should be at node position, offset applied in geometry");
-        
+
+        // Parent transform should be at node position (0,0,0), not offset
+        assert!(
+            (parent_world_pos.x - 0.0).abs() < 0.1,
+            "Parent transform should be at node position"
+        );
+        assert!(
+            (parent_world_pos.y - 0.0).abs() < 0.1,
+            "Parent transform should be at node position"
+        );
+        assert!(
+            (parent_world_pos.z - 0.0).abs() < 0.1,
+            "Parent transform should be at node position"
+        );
+
         // Verify offset is stored in shape (will be applied during geometry generation)
         if let Some(ref shape) = parent.shape {
-            assert!((shape.offset.x - 10.0).abs() < 0.1, "Shape offset should be stored in shape");
-            assert!((shape.offset.y - 20.0).abs() < 0.1, "Shape offset should be stored in shape");
-            assert!((shape.offset.z - 30.0).abs() < 0.1, "Shape offset should be stored in shape");
+            assert!(
+                (shape.offset.x - 10.0).abs() < 0.1,
+                "Shape offset should be stored in shape"
+            );
+            assert!(
+                (shape.offset.y - 20.0).abs() < 0.1,
+                "Shape offset should be stored in shape"
+            );
+            assert!(
+                (shape.offset.z - 30.0).abs() < 0.1,
+                "Shape offset should be stored in shape"
+            );
         }
     }
 
@@ -791,37 +960,48 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let scene = SceneGraph::from_blockymodel(&model).unwrap();
-        
+
         let visible_shapes = scene.get_visible_shapes();
         assert_eq!(visible_shapes.len(), 2);
-        
+
         // Check parent transform
-        let (parent_node, parent_transform) = visible_shapes.iter()
+        let (parent_node, parent_transform) = visible_shapes
+            .iter()
             .find(|(n, _)| n.name == "Parent")
             .unwrap();
-        
+
         // Transform should match the node's stored transform (not double-applied)
         assert_eq!(*parent_transform, parent_node.transform);
-        
+
         // Check child transform
-        let (child_node, child_transform) = visible_shapes.iter()
+        let (child_node, child_transform) = visible_shapes
+            .iter()
             .find(|(n, _)| n.name == "Child")
             .unwrap();
-        
+
         // Transform should match the node's stored transform (not double-applied)
         assert_eq!(*child_transform, child_node.transform);
-        
+
         // Verify child position is correct (parent position + child position)
         let origin = Vector3::zero();
         let child_world_pos = crate::math::transform_point(*child_transform, origin);
-        
+
         // Should be at (10+5, 20+5, 30+5) = (15, 25, 35)
-        assert!((child_world_pos.x - 15.0).abs() < 0.1, "Child X should be 15 (10+5), not double-transformed");
-        assert!((child_world_pos.y - 25.0).abs() < 0.1, "Child Y should be 25 (20+5), not double-transformed");
-        assert!((child_world_pos.z - 35.0).abs() < 0.1, "Child Z should be 35 (30+5), not double-transformed");
+        assert!(
+            (child_world_pos.x - 15.0).abs() < 0.1,
+            "Child X should be 15 (10+5), not double-transformed"
+        );
+        assert!(
+            (child_world_pos.y - 25.0).abs() < 0.1,
+            "Child Y should be 25 (20+5), not double-transformed"
+        );
+        assert!(
+            (child_world_pos.z - 35.0).abs() < 0.1,
+            "Child Z should be 35 (30+5), not double-transformed"
+        );
     }
 
     #[test]
@@ -885,7 +1065,7 @@ mod tests {
     fn test_calculate_joint_spacing_thigh_to_calf() {
         let config = JointSpacingConfig {
             enabled: true,
-            auto_detect: false,  // Use legacy mode
+            auto_detect: false, // Use legacy mode
             extra_spacing: 0.0,
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 5.0,
@@ -901,7 +1081,7 @@ mod tests {
     fn test_calculate_joint_spacing_calf_to_foot() {
         let config = JointSpacingConfig {
             enabled: true,
-            auto_detect: false,  // Use legacy mode
+            auto_detect: false, // Use legacy mode
             extra_spacing: 0.0,
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 5.0,
@@ -917,7 +1097,7 @@ mod tests {
     fn test_calculate_joint_spacing_pelvis_to_thigh() {
         let config = JointSpacingConfig {
             enabled: true,
-            auto_detect: false,  // Use legacy mode
+            auto_detect: false, // Use legacy mode
             extra_spacing: 0.0,
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 5.0,
@@ -933,7 +1113,7 @@ mod tests {
     fn test_calculate_joint_spacing_non_joint_pair() {
         let config = JointSpacingConfig {
             enabled: true,
-            auto_detect: false,  // Use legacy mode
+            auto_detect: false, // Use legacy mode
             extra_spacing: 0.0,
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 5.0,
@@ -949,7 +1129,7 @@ mod tests {
     fn test_calculate_joint_spacing_mismatched_sides() {
         let config = JointSpacingConfig {
             enabled: true,
-            auto_detect: false,  // Use legacy mode
+            auto_detect: false, // Use legacy mode
             extra_spacing: 0.0,
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 5.0,
@@ -1032,7 +1212,7 @@ mod tests {
 
         let config = JointSpacingConfig {
             enabled: true,
-            auto_detect: false,  // Use legacy mode
+            auto_detect: false, // Use legacy mode
             extra_spacing: 0.0,
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 0.0,
@@ -1090,10 +1270,22 @@ mod tests {
         // Expected: min_y = -10 - 10 = -20, max_y = -10 + 10 = 0
         let shape = Shape {
             shape_type: ShapeType::Box,
-            offset: Vector3 { x: 0.0, y: -10.0, z: 0.0 },
-            stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+            offset: Vector3 {
+                x: 0.0,
+                y: -10.0,
+                z: 0.0,
+            },
+            stretch: Vector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
             settings: ShapeSettings {
-                size: Some(Vector3 { x: 10.0, y: 20.0, z: 10.0 }),
+                size: Some(Vector3 {
+                    x: 10.0,
+                    y: 20.0,
+                    z: 10.0,
+                }),
                 normal: None,
                 is_piece: None,
                 is_static_box: None,
@@ -1116,10 +1308,22 @@ mod tests {
         // Expected: min_y = 0 - 20 = -20, max_y = 0 + 20 = 20
         let shape = Shape {
             shape_type: ShapeType::Box,
-            offset: Vector3 { x: 0.0, y: 0.0, z: 0.0 },
-            stretch: Vector3 { x: 1.0, y: 2.0, z: 1.0 },
+            offset: Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            stretch: Vector3 {
+                x: 1.0,
+                y: 2.0,
+                z: 1.0,
+            },
             settings: ShapeSettings {
-                size: Some(Vector3 { x: 10.0, y: 20.0, z: 10.0 }),
+                size: Some(Vector3 {
+                    x: 10.0,
+                    y: 20.0,
+                    z: 10.0,
+                }),
                 normal: None,
                 is_piece: None,
                 is_static_box: None,
@@ -1141,10 +1345,22 @@ mod tests {
         // Negative stretch (mirroring) should work same as positive
         let shape = Shape {
             shape_type: ShapeType::Box,
-            offset: Vector3 { x: 0.0, y: 0.0, z: 0.0 },
-            stretch: Vector3 { x: 1.0, y: -2.0, z: 1.0 },
+            offset: Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            stretch: Vector3 {
+                x: 1.0,
+                y: -2.0,
+                z: 1.0,
+            },
             settings: ShapeSettings {
-                size: Some(Vector3 { x: 10.0, y: 20.0, z: 10.0 }),
+                size: Some(Vector3 {
+                    x: 10.0,
+                    y: 20.0,
+                    z: 10.0,
+                }),
                 normal: None,
                 is_piece: None,
                 is_static_box: None,
@@ -1166,7 +1382,11 @@ mod tests {
         let shape = Shape {
             shape_type: ShapeType::Quad,
             offset: Vector3::zero(),
-            stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+            stretch: Vector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
             settings: ShapeSettings {
                 size: None,
                 normal: None,
@@ -1191,10 +1411,22 @@ mod tests {
 
         let parent_shape = Shape {
             shape_type: ShapeType::Box,
-            offset: Vector3 { x: 0.0, y: -11.0, z: 0.0 },
-            stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+            offset: Vector3 {
+                x: 0.0,
+                y: -11.0,
+                z: 0.0,
+            },
+            stretch: Vector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
             settings: ShapeSettings {
-                size: Some(Vector3 { x: 10.0, y: 20.0, z: 12.0 }),
+                size: Some(Vector3 {
+                    x: 10.0,
+                    y: 20.0,
+                    z: 12.0,
+                }),
                 normal: None,
                 is_piece: None,
                 is_static_box: None,
@@ -1209,14 +1441,35 @@ mod tests {
         let child_node = Node {
             id: "test-calf".to_string(),
             name: "R-Calf".to_string(),
-            position: Vector3 { x: 0.0, y: -10.0, z: 2.0 },
-            orientation: crate::models::Quaternion { x: 0.0, y: 0.0, z: 0.0, w: 1.0 },
+            position: Vector3 {
+                x: 0.0,
+                y: -10.0,
+                z: 2.0,
+            },
+            orientation: crate::models::Quaternion {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                w: 1.0,
+            },
             shape: Some(Shape {
                 shape_type: ShapeType::Box,
-                offset: Vector3 { x: 0.0, y: -12.0, z: 0.0 },
-                stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+                offset: Vector3 {
+                    x: 0.0,
+                    y: -12.0,
+                    z: 0.0,
+                },
+                stretch: Vector3 {
+                    x: 1.0,
+                    y: 1.0,
+                    z: 1.0,
+                },
                 settings: ShapeSettings {
-                    size: Some(Vector3 { x: 10.0, y: 24.0, z: 12.0 }),
+                    size: Some(Vector3 {
+                        x: 10.0,
+                        y: 24.0,
+                        z: 12.0,
+                    }),
                     normal: None,
                     is_piece: None,
                     is_static_box: None,
@@ -1240,10 +1493,22 @@ mod tests {
         // Parts already separated
         let parent_shape = Shape {
             shape_type: ShapeType::Box,
-            offset: Vector3 { x: 0.0, y: 0.0, z: 0.0 },
-            stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+            offset: Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            stretch: Vector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
             settings: ShapeSettings {
-                size: Some(Vector3 { x: 10.0, y: 10.0, z: 10.0 }),
+                size: Some(Vector3 {
+                    x: 10.0,
+                    y: 10.0,
+                    z: 10.0,
+                }),
                 normal: None,
                 is_piece: None,
                 is_static_box: None,
@@ -1258,14 +1523,35 @@ mod tests {
         let child_node = Node {
             id: "test-child".to_string(),
             name: "Child".to_string(),
-            position: Vector3 { x: 0.0, y: -20.0, z: 0.0 },  // Far below parent
-            orientation: crate::models::Quaternion { x: 0.0, y: 0.0, z: 0.0, w: 1.0 },
+            position: Vector3 {
+                x: 0.0,
+                y: -20.0,
+                z: 0.0,
+            }, // Far below parent
+            orientation: crate::models::Quaternion {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                w: 1.0,
+            },
             shape: Some(Shape {
                 shape_type: ShapeType::Box,
-                offset: Vector3 { x: 0.0, y: 0.0, z: 0.0 },
-                stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+                offset: Vector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                stretch: Vector3 {
+                    x: 1.0,
+                    y: 1.0,
+                    z: 1.0,
+                },
                 settings: ShapeSettings {
-                    size: Some(Vector3 { x: 10.0, y: 10.0, z: 10.0 }),
+                    size: Some(Vector3 {
+                        x: 10.0,
+                        y: 10.0,
+                        z: 10.0,
+                    }),
                     normal: None,
                     is_piece: None,
                     is_static_box: None,
@@ -1293,8 +1579,7 @@ mod tests {
 
     #[test]
     fn test_config_with_override() {
-        let config = JointSpacingConfig::auto()
-            .with_override("R-Thigh", "R-Calf", 15.0);
+        let config = JointSpacingConfig::auto().with_override("R-Thigh", "R-Calf", 15.0);
 
         assert_eq!(config.manual_overrides.get("R-Thigh->R-Calf"), Some(&15.0));
     }
@@ -1355,7 +1640,7 @@ mod tests {
         // Child should be offset by the detected overlap
         let child_pos = crate::math::transform_point(child.transform, Vector3::zero());
         // Expected: child moved down by overlap amount (should be > 0)
-        assert!(child_pos.y < -10.0);  // Child should be pushed down
+        assert!(child_pos.y < -10.0); // Child should be pushed down
     }
 
     #[test]
@@ -1363,7 +1648,7 @@ mod tests {
         // Verify backward compatibility with old config
         let config = JointSpacingConfig {
             enabled: true,
-            auto_detect: false,  // Disable auto-detection
+            auto_detect: false, // Disable auto-detection
             extra_spacing: 0.0,
             manual_overrides: std::collections::HashMap::new(),
             pelvis_to_thigh: 0.0,

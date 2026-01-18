@@ -1,7 +1,7 @@
 //! Geometry generation for boxes and quads
 
+use crate::models::{QuadNormal, Shape, ShapeType, Vector3};
 use glam::{Mat4, Vec3};
-use crate::models::{Shape, ShapeType, QuadNormal, Vector3};
 // Geometry generation doesn't need these imports directly
 
 /// A vertex with position and normal
@@ -28,24 +28,28 @@ pub fn generate_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
 }
 
 fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
-    let size = shape.settings.size.unwrap_or(Vector3 { x: 1.0, y: 1.0, z: 1.0 });
+    let size = shape.settings.size.unwrap_or(Vector3 {
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+    });
     let half_x = size.x / 2.0;
     let half_y = size.y / 2.0;
     let half_z = size.z / 2.0;
-    
+
     // Shape offset positions the geometry relative to the node
     // Shape stretch scales the geometry (can be negative for mirroring)
     // Vertices are created centered at origin, then transform applies stretch and offset
     let offset = crate::math::vec3_from_blockymodel(shape.offset);
     let stretch = crate::math::vec3_from_blockymodel(shape.stretch);
-    
+
     // Build transform: scale around origin, then translate by offset, then apply world transform
     // The offset positions the scaled geometry relative to the node's origin
     let shape_transform = Mat4::from_translation(offset) * Mat4::from_scale(stretch);
     let final_transform = transform * shape_transform;
-    
+
     let mut faces = Vec::new();
-    
+
     // Front face (+Z) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
@@ -58,7 +62,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         "front",
         final_transform,
     ));
-    
+
     // Back face (-Z) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
@@ -71,7 +75,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         "back",
         final_transform,
     ));
-    
+
     // Right face (+X) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
@@ -84,7 +88,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         "right",
         final_transform,
     ));
-    
+
     // Left face (-X) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
@@ -97,7 +101,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         "left",
         final_transform,
     ));
-    
+
     // Top face (+Y) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
@@ -110,7 +114,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         "top",
         final_transform,
     ));
-    
+
     // Bottom face (-Y) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
@@ -123,7 +127,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         "bottom",
         final_transform,
     ));
-    
+
     // If double-sided, add reversed faces
     if shape.double_sided {
         let mut reversed_faces = Vec::new();
@@ -132,34 +136,41 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
             reversed_vertices.reverse();
             let reversed_normal = -face.vertices[0].normal;
             reversed_faces.push(Face {
-                vertices: reversed_vertices.iter().map(|v| Vertex {
-                    position: v.position,
-                    normal: reversed_normal,
-                }).collect(),
+                vertices: reversed_vertices
+                    .iter()
+                    .map(|v| Vertex {
+                        position: v.position,
+                        normal: reversed_normal,
+                    })
+                    .collect(),
                 texture_face: face.texture_face.clone(),
             });
         }
         faces.extend(reversed_faces);
     }
-    
+
     faces
 }
 
 fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
-    let size = shape.settings.size.unwrap_or(Vector3 { x: 1.0, y: 1.0, z: 0.0 });
+    let size = shape.settings.size.unwrap_or(Vector3 {
+        x: 1.0,
+        y: 1.0,
+        z: 0.0,
+    });
     let normal = shape.settings.normal.unwrap_or(QuadNormal::PosZ);
-    
+
     // Shape offset positions the geometry relative to the node
     // Shape stretch scales the geometry (can be negative for mirroring)
     // Vertices are created centered at origin, then transform applies stretch and offset
     let offset = crate::math::vec3_from_blockymodel(shape.offset);
     let stretch = crate::math::vec3_from_blockymodel(shape.stretch);
-    
+
     // Build transform: scale around origin, then translate by offset, then apply world transform
     // The offset positions the scaled geometry relative to the node's origin
     let shape_transform = Mat4::from_translation(offset) * Mat4::from_scale(stretch);
     let final_transform = transform * shape_transform;
-    
+
     let (vertices, normal_vec, face_name) = match normal {
         QuadNormal::PosX => {
             let half_y = size.y / 2.0;
@@ -246,25 +257,30 @@ fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
             )
         }
     };
-    
-    let mut faces = vec![create_face(&vertices, normal_vec, face_name, final_transform)];
-    
+
+    let mut faces = vec![create_face(
+        &vertices,
+        normal_vec,
+        face_name,
+        final_transform,
+    )];
+
     // If double-sided, add reversed face
     if shape.double_sided {
         let mut reversed_vertices = vertices.clone();
         reversed_vertices.reverse();
-        faces.push(create_face(&reversed_vertices, -normal_vec, face_name, final_transform));
+        faces.push(create_face(
+            &reversed_vertices,
+            -normal_vec,
+            face_name,
+            final_transform,
+        ));
     }
-    
+
     faces
 }
 
-fn create_face(
-    positions: &[Vec3],
-    normal: Vec3,
-    texture_face: &str,
-    transform: Mat4,
-) -> Face {
+fn create_face(positions: &[Vec3], normal: Vec3, texture_face: &str, transform: Mat4) -> Face {
     let vertices: Vec<Vertex> = positions
         .iter()
         .map(|&pos| {
@@ -278,7 +294,7 @@ fn create_face(
             }
         })
         .collect();
-    
+
     Face {
         vertices,
         texture_face: texture_face.to_string(),
@@ -294,11 +310,19 @@ mod tests {
     fn create_test_box_shape() -> Shape {
         Shape {
             offset: Vector3::zero(),
-            stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+            stretch: Vector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
             texture_layout: TextureLayout::default(),
             shape_type: ShapeType::Box,
             settings: ShapeSettings {
-                size: Some(Vector3 { x: 10.0, y: 10.0, z: 10.0 }),
+                size: Some(Vector3 {
+                    x: 10.0,
+                    y: 10.0,
+                    z: 10.0,
+                }),
                 normal: None,
                 is_piece: None,
                 is_static_box: None,
@@ -313,11 +337,19 @@ mod tests {
     fn create_test_quad_shape(normal: QuadNormal) -> Shape {
         Shape {
             offset: Vector3::zero(),
-            stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+            stretch: Vector3 {
+                x: 1.0,
+                y: 1.0,
+                z: 1.0,
+            },
             texture_layout: TextureLayout::default(),
             shape_type: ShapeType::Quad,
             settings: ShapeSettings {
-                size: Some(Vector3 { x: 12.0, y: 7.0, z: 0.0 }),
+                size: Some(Vector3 {
+                    x: 12.0,
+                    y: 7.0,
+                    z: 0.0,
+                }),
                 normal: Some(normal),
                 is_piece: None,
                 is_static_box: None,
@@ -334,15 +366,15 @@ mod tests {
         let shape = create_test_box_shape();
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         // Box should have 6 faces
         assert_eq!(faces.len(), 6);
-        
+
         // Each face should have 4 vertices
         for face in &faces {
             assert_eq!(face.vertices.len(), 4);
         }
-        
+
         // Total vertices: 6 faces * 4 vertices = 24
         let total_vertices: usize = faces.iter().map(|f| f.vertices.len()).sum();
         assert_eq!(total_vertices, 24);
@@ -353,10 +385,10 @@ mod tests {
         let shape = create_test_quad_shape(QuadNormal::PosZ);
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         // Quad should have 1 face
         assert_eq!(faces.len(), 1);
-        
+
         // Face should have 4 vertices
         assert_eq!(faces[0].vertices.len(), 4);
     }
@@ -366,23 +398,23 @@ mod tests {
         let shape = create_test_box_shape();
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         // Check that normals point outward
         let front_face = faces.iter().find(|f| f.texture_face == "front").unwrap();
         assert!((front_face.vertices[0].normal.z - 1.0).abs() < 0.001);
-        
+
         let back_face = faces.iter().find(|f| f.texture_face == "back").unwrap();
         assert!((back_face.vertices[0].normal.z + 1.0).abs() < 0.001);
-        
+
         let right_face = faces.iter().find(|f| f.texture_face == "right").unwrap();
         assert!((right_face.vertices[0].normal.x - 1.0).abs() < 0.001);
-        
+
         let left_face = faces.iter().find(|f| f.texture_face == "left").unwrap();
         assert!((left_face.vertices[0].normal.x + 1.0).abs() < 0.001);
-        
+
         let top_face = faces.iter().find(|f| f.texture_face == "top").unwrap();
         assert!((top_face.vertices[0].normal.y - 1.0).abs() < 0.001);
-        
+
         let bottom_face = faces.iter().find(|f| f.texture_face == "bottom").unwrap();
         assert!((bottom_face.vertices[0].normal.y + 1.0).abs() < 0.001);
     }
@@ -397,15 +429,15 @@ mod tests {
             QuadNormal::PosZ,
             QuadNormal::NegZ,
         ];
-        
+
         for normal in &normals {
             let shape = create_test_quad_shape(*normal);
             let transform = Mat4::IDENTITY;
             let faces = generate_geometry(&shape, transform);
-            
+
             assert_eq!(faces.len(), 1);
             let normal_vec = faces[0].vertices[0].normal;
-            
+
             match normal {
                 QuadNormal::PosX => assert!((normal_vec.x - 1.0).abs() < 0.001),
                 QuadNormal::NegX => assert!((normal_vec.x + 1.0).abs() < 0.001),
@@ -423,7 +455,7 @@ mod tests {
         shape.double_sided = true;
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         // Double-sided box should have 12 faces (6 * 2)
         assert_eq!(faces.len(), 12);
     }
@@ -434,10 +466,10 @@ mod tests {
         shape.double_sided = true;
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         // Double-sided quad should have 2 faces
         assert_eq!(faces.len(), 2);
-        
+
         // Normals should be opposite
         assert!((faces[0].vertices[0].normal.dot(faces[1].vertices[0].normal) + 1.0).abs() < 0.001);
     }
@@ -445,12 +477,16 @@ mod tests {
     #[test]
     fn test_stretch_affects_vertex_positions() {
         let mut shape = create_test_box_shape();
-        shape.stretch = Vector3 { x: 2.0, y: 3.0, z: 4.0 };
+        shape.stretch = Vector3 {
+            x: 2.0,
+            y: 3.0,
+            z: 4.0,
+        };
         // Note: stretch is applied in scene graph, not here
         // This test verifies geometry generation works with different sizes
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         // Should still generate valid geometry
         assert_eq!(faces.len(), 6);
         for face in &faces {
@@ -461,26 +497,36 @@ mod tests {
     #[test]
     fn test_size_calculations_box() {
         let mut shape = create_test_box_shape();
-        shape.settings.size = Some(Vector3 { x: 20.0, y: 30.0, z: 40.0 });
+        shape.settings.size = Some(Vector3 {
+            x: 20.0,
+            y: 30.0,
+            z: 40.0,
+        });
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         // Front face should span from -10 to +10 in X, -15 to +15 in Y, at Z=20
         let front_face = faces.iter().find(|f| f.texture_face == "front").unwrap();
         let positions: Vec<Vec3> = front_face.vertices.iter().map(|v| v.position).collect();
-        
+
         // Check X range
         let min_x = positions.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
-        let max_x = positions.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+        let max_x = positions
+            .iter()
+            .map(|p| p.x)
+            .fold(f32::NEG_INFINITY, f32::max);
         assert!((min_x - (-10.0)).abs() < 0.1);
         assert!((max_x - 10.0).abs() < 0.1);
-        
+
         // Check Y range
         let min_y = positions.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
-        let max_y = positions.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+        let max_y = positions
+            .iter()
+            .map(|p| p.y)
+            .fold(f32::NEG_INFINITY, f32::max);
         assert!((min_y - (-15.0)).abs() < 0.1);
         assert!((max_y - 15.0).abs() < 0.1);
-        
+
         // All vertices should be at Z = 20
         for pos in &positions {
             assert!((pos.z - 20.0).abs() < 0.1);
@@ -492,18 +538,24 @@ mod tests {
         let shape = create_test_quad_shape(QuadNormal::PosZ);
         let transform = Mat4::IDENTITY;
         let faces = generate_geometry(&shape, transform);
-        
+
         let face = &faces[0];
         let positions: Vec<Vec3> = face.vertices.iter().map(|v| v.position).collect();
-        
+
         // Quad with size (12, 7) should span from -6 to +6 in X, -3.5 to +3.5 in Y
         let min_x = positions.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
-        let max_x = positions.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+        let max_x = positions
+            .iter()
+            .map(|p| p.x)
+            .fold(f32::NEG_INFINITY, f32::max);
         assert!((min_x - (-6.0)).abs() < 0.1);
         assert!((max_x - 6.0).abs() < 0.1);
-        
+
         let min_y = positions.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
-        let max_y = positions.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+        let max_y = positions
+            .iter()
+            .map(|p| p.y)
+            .fold(f32::NEG_INFINITY, f32::max);
         assert!((min_y - (-3.5)).abs() < 0.1);
         assert!((max_y - 3.5).abs() < 0.1);
     }

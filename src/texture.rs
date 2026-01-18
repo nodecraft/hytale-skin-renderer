@@ -1,8 +1,8 @@
 //! Texture loading and UV coordinate mapping
 
-use image::{DynamicImage, GenericImageView, Rgba};
-use crate::models::{UvFace, UvOffset, UvMirror, UvAngle};
 use crate::error::{Error, Result};
+use crate::models::{UvAngle, UvFace, UvMirror, UvOffset};
+use image::{DynamicImage, GenericImageView, Rgba};
 
 /// A loaded texture with dimensions
 #[derive(Debug, Clone)]
@@ -17,54 +17,60 @@ impl Texture {
     pub fn from_file(path: &std::path::Path) -> Result<Self> {
         let image = image::open(path)?;
         let (width, height) = image.dimensions();
-        Ok(Texture { image, width, height })
+        Ok(Texture {
+            image,
+            width,
+            height,
+        })
     }
-    
+
     /// Load a texture from memory (PNG bytes)
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         let image = image::load_from_memory(data)?;
         let (width, height) = image.dimensions();
-        Ok(Texture { image, width, height })
+        Ok(Texture {
+            image,
+            width,
+            height,
+        })
     }
-    
+
     /// Get texture dimensions
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
-    
+
     /// Sample a pixel at UV coordinates (0.0 to 1.0 range)
     pub fn sample_uv(&self, u: f32, v: f32) -> Rgba<u8> {
         let x = (u * self.width as f32).clamp(0.0, (self.width - 1) as f32) as u32;
         let y = (v * self.height as f32).clamp(0.0, (self.height - 1) as f32) as u32;
         self.image.get_pixel(x, y)
     }
-    
+
     /// Get a pixel at absolute coordinates
     pub fn get_pixel(&self, x: u32, y: u32) -> Rgba<u8> {
         let x = x.min(self.width - 1);
         let y = y.min(self.height - 1);
         self.image.get_pixel(x, y)
     }
-    
+
     /// Create a texture from an image (for testing and internal use)
     pub fn from_image(image: DynamicImage) -> Self {
         let (width, height) = image.dimensions();
-        Texture { image, width, height }
+        Texture {
+            image,
+            width,
+            height,
+        }
     }
 }
 
 /// Transform UV coordinates based on face settings
-pub fn transform_uv_coords(
-    face: &UvFace,
-    size_x: f32,
-    size_y: f32,
-    u: f32,
-    v: f32,
-) -> (f32, f32) {
+pub fn transform_uv_coords(face: &UvFace, size_x: f32, size_y: f32, u: f32, v: f32) -> (f32, f32) {
     // Start with offset
     let mut tex_u = face.offset.x + u * size_x;
     let mut tex_v = face.offset.y + v * size_y;
-    
+
     // Apply mirror
     if face.mirror.x {
         tex_u = face.offset.x + size_x - (u * size_x);
@@ -72,10 +78,11 @@ pub fn transform_uv_coords(
     if face.mirror.y {
         tex_v = face.offset.y + size_y - (v * size_y);
     }
-    
+
     // Apply rotation
-    let (rotated_u, rotated_v) = apply_rotation(tex_u, tex_v, face.offset, size_x, size_y, face.angle);
-    
+    let (rotated_u, rotated_v) =
+        apply_rotation(tex_u, tex_v, face.offset, size_x, size_y, face.angle);
+
     (rotated_u, rotated_v)
 }
 
@@ -90,7 +97,7 @@ fn apply_rotation(
     // Normalize coordinates relative to offset
     let rel_u = u - offset.x;
     let rel_v = v - offset.y;
-    
+
     match angle.as_degrees() {
         0 => (u, v),
         90 => {
@@ -125,11 +132,11 @@ pub fn sample_face_texture(
     v: f32,
 ) -> Rgba<u8> {
     let (tex_u, tex_v) = transform_uv_coords(face, size_x, size_y, u, v);
-    
+
     // Convert to 0-1 UV coordinates
     let uv_u = tex_u / texture.width as f32;
     let uv_v = tex_v / texture.height as f32;
-    
+
     texture.sample_uv(uv_u, uv_v)
 }
 
@@ -144,7 +151,7 @@ pub fn get_texture_face(face_name: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{UvFace, UvOffset, UvMirror, UvAngle};
+    use crate::models::{UvAngle, UvFace, UvMirror, UvOffset};
     use image::{Rgba, RgbaImage};
 
     fn create_test_texture() -> Texture {
@@ -173,7 +180,7 @@ mod tests {
         image::DynamicImage::ImageRgba8(img)
             .write_to(&mut cursor, image::ImageFormat::Png)
             .unwrap();
-        
+
         let texture = Texture::from_bytes(&png_data).unwrap();
         assert_eq!(texture.dimensions(), (16, 16));
     }
@@ -192,11 +199,11 @@ mod tests {
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(0),
         };
-        
+
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
         assert!((u - 10.0).abs() < 0.001);
         assert!((v - 20.0).abs() < 0.001);
-        
+
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 1.0);
         assert!((u - 18.0).abs() < 0.001); // 10 + 8
         assert!((v - 32.0).abs() < 0.001); // 20 + 12
@@ -209,11 +216,11 @@ mod tests {
             mirror: UvMirror { x: true, y: false },
             angle: UvAngle(0),
         };
-        
+
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
         assert!((u - 8.0).abs() < 0.001); // Mirrored: 0 + 8 - 0
         assert!((v - 0.0).abs() < 0.001);
-        
+
         let (u, _v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 0.0);
         assert!((u - 0.0).abs() < 0.001); // Mirrored: 0 + 8 - 8
     }
@@ -225,11 +232,11 @@ mod tests {
             mirror: UvMirror { x: false, y: true },
             angle: UvAngle(0),
         };
-        
+
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
         assert!((u - 0.0).abs() < 0.001);
         assert!((v - 12.0).abs() < 0.001); // Mirrored
-        
+
         let (_u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 1.0);
         assert!((v - 0.0).abs() < 0.001); // Mirrored
     }
@@ -241,7 +248,7 @@ mod tests {
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(0),
         };
-        
+
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.5, 0.5);
         assert!((u - 4.0).abs() < 0.001);
         assert!((v - 6.0).abs() < 0.001);
@@ -254,7 +261,7 @@ mod tests {
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(90),
         };
-        
+
         // At (0.5, 0.5) in 8x12 texture, should rotate
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.5, 0.5);
         // After 90 deg rotation: u becomes v, v becomes (size_x - u)
@@ -269,7 +276,7 @@ mod tests {
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(180),
         };
-        
+
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.5, 0.5);
         // After 180 deg: both flipped
         assert!((u - 4.0).abs() < 0.001); // size_x - u = 8 - 4
@@ -283,20 +290,20 @@ mod tests {
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(270),
         };
-        
+
         // Test that 270 degree rotation produces different results than 0 degrees
         let (u0, v0) = transform_uv_coords(&face, 8.0, 12.0, 0.5, 0.5);
-        
+
         let face_0 = UvFace {
             offset: UvOffset { x: 0.0, y: 0.0 },
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(0),
         };
         let (u_no_rot, v_no_rot) = transform_uv_coords(&face_0, 8.0, 12.0, 0.5, 0.5);
-        
+
         // 270 degree rotation should produce different coordinates
         assert!((u0 - u_no_rot).abs() > 0.1 || (v0 - v_no_rot).abs() > 0.1);
-        
+
         // Result should be valid (finite)
         assert!(u0.is_finite());
         assert!(v0.is_finite());
@@ -309,7 +316,7 @@ mod tests {
             mirror: UvMirror { x: true, y: true },
             angle: UvAngle(90),
         };
-        
+
         // Should handle both transformations
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
         // Result should be valid (not NaN or infinite)
@@ -331,15 +338,15 @@ mod tests {
     #[test]
     fn test_sample_texture_pixels() {
         let texture = create_test_texture();
-        
+
         // Sample at center
         let pixel = texture.sample_uv(0.5, 0.5);
         assert_eq!(pixel[3], 255); // Should be opaque
-        
+
         // Sample at corner
         let pixel = texture.sample_uv(0.0, 0.0);
         assert_eq!(pixel[3], 255);
-        
+
         // Sample at other corner
         let pixel = texture.sample_uv(1.0, 1.0);
         assert_eq!(pixel[3], 255);
@@ -348,12 +355,12 @@ mod tests {
     #[test]
     fn test_handle_out_of_bounds_uv_coordinates() {
         let texture = create_test_texture();
-        
+
         // UV coordinates outside 0-1 range should be clamped
         let pixel1 = texture.sample_uv(-0.1, -0.1);
         let pixel2 = texture.sample_uv(0.0, 0.0);
         assert_eq!(pixel1, pixel2);
-        
+
         let pixel1 = texture.sample_uv(1.5, 1.5);
         let pixel2 = texture.sample_uv(1.0, 1.0);
         assert_eq!(pixel1, pixel2);
@@ -367,7 +374,7 @@ mod tests {
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(0),
         };
-        
+
         let pixel = sample_face_texture(&texture, &face, 8.0, 12.0, 0.0, 0.0);
         assert_eq!(pixel[3], 255); // Should be valid pixel
     }

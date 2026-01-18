@@ -1,7 +1,7 @@
 //! Blockymodel data structures and parsing
 
-use serde::Deserialize;
 use crate::error::{Error, Result};
+use serde::Deserialize;
 
 /// Root blockymodel structure
 #[derive(Debug, Clone, Deserialize)]
@@ -36,7 +36,11 @@ pub struct Vector3 {
 
 impl Vector3 {
     pub fn zero() -> Self {
-        Vector3 { x: 0.0, y: 0.0, z: 0.0 }
+        Vector3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }
     }
 }
 
@@ -52,7 +56,12 @@ pub struct Quaternion {
 impl Quaternion {
     /// Identity quaternion (no rotation)
     pub fn identity() -> Self {
-        Quaternion { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+        Quaternion {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 1.0,
+        }
     }
 }
 
@@ -79,7 +88,11 @@ pub struct Shape {
 }
 
 fn default_stretch() -> Vector3 {
-    Vector3 { x: 1.0, y: 1.0, z: 1.0 }
+    Vector3 {
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+    }
 }
 
 fn default_unwrap_mode() -> String {
@@ -116,7 +129,9 @@ pub struct ShapeSettings {
     pub is_static_box: Option<bool>,
 }
 
-fn deserialize_optional_size<'de, D>(deserializer: D) -> std::result::Result<Option<Vector3>, D::Error>
+fn deserialize_optional_size<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Vector3>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -317,10 +332,129 @@ impl UvAngle {
     pub fn as_degrees(&self) -> u32 {
         self.0
     }
-    
+
     pub fn as_radians(&self) -> f32 {
         self.0 as f32 * std::f32::consts::PI / 180.0
     }
+}
+
+// =============================================================================
+// Animation Data Structures
+// =============================================================================
+
+/// Root blockyanim structure
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockyAnimation {
+    /// Duration of the animation in frames
+    pub duration: u32,
+    /// Whether to hold the last keyframe after animation ends
+    #[serde(default)]
+    pub hold_last_keyframe: bool,
+    /// Animation data for each node, keyed by node name
+    pub node_animations: std::collections::HashMap<String, NodeAnimation>,
+    /// Format version
+    #[serde(default)]
+    pub format_version: Option<u32>,
+}
+
+/// Animation tracks for a single node
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeAnimation {
+    /// Position keyframes (Vec3 deltas)
+    #[serde(default)]
+    pub position: Vec<PositionKeyframe>,
+    /// Orientation keyframes (Quaternion deltas)
+    #[serde(default)]
+    pub orientation: Vec<OrientationKeyframe>,
+    /// Shape stretch keyframes
+    #[serde(default)]
+    pub shape_stretch: Vec<StretchKeyframe>,
+    /// Shape visibility keyframes
+    #[serde(default)]
+    pub shape_visible: Vec<VisibilityKeyframe>,
+    /// Shape UV offset keyframes
+    #[serde(default)]
+    pub shape_uv_offset: Vec<UvOffsetKeyframe>,
+}
+
+/// A keyframe for position animation
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionKeyframe {
+    /// Time in frames
+    pub time: u32,
+    /// Position delta to apply
+    pub delta: Vector3,
+    /// How to interpolate to this keyframe
+    #[serde(default)]
+    pub interpolation_type: InterpolationType,
+}
+
+/// A keyframe for orientation animation
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrientationKeyframe {
+    /// Time in frames
+    pub time: u32,
+    /// Quaternion delta to apply
+    pub delta: Quaternion,
+    /// How to interpolate to this keyframe
+    #[serde(default)]
+    pub interpolation_type: InterpolationType,
+}
+
+/// A keyframe for stretch animation
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StretchKeyframe {
+    /// Time in frames
+    pub time: u32,
+    /// Stretch delta to apply
+    pub delta: Vector3,
+    /// How to interpolate to this keyframe
+    #[serde(default)]
+    pub interpolation_type: InterpolationType,
+}
+
+/// A keyframe for visibility animation
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisibilityKeyframe {
+    /// Time in frames
+    pub time: u32,
+    /// Visibility state
+    pub delta: bool,
+    /// How to interpolate to this keyframe
+    #[serde(default)]
+    pub interpolation_type: InterpolationType,
+}
+
+/// A keyframe for UV offset animation
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UvOffsetKeyframe {
+    /// Time in frames
+    pub time: u32,
+    /// UV offset delta
+    pub delta: UvOffset,
+    /// How to interpolate to this keyframe
+    #[serde(default)]
+    pub interpolation_type: InterpolationType,
+}
+
+/// Interpolation type for keyframes
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InterpolationType {
+    /// Smooth/eased interpolation (default)
+    #[default]
+    Smooth,
+    /// Linear interpolation
+    Linear,
+    /// Step/instant change
+    Step,
 }
 
 /// Parse a blockymodel from JSON
@@ -333,6 +467,18 @@ pub fn parse_blockymodel(json: &str) -> Result<BlockyModel> {
 pub fn parse_blockymodel_from_file(path: &std::path::Path) -> Result<BlockyModel> {
     let contents = std::fs::read_to_string(path)?;
     parse_blockymodel(&contents)
+}
+
+/// Parse a blockyanim (animation) from JSON
+pub fn parse_blockyanim(json: &str) -> Result<BlockyAnimation> {
+    serde_json::from_str(json)
+        .map_err(|e| Error::Parse(format!("Failed to parse blockyanim JSON: {}", e)))
+}
+
+/// Parse a blockyanim from a file
+pub fn parse_blockyanim_from_file(path: &std::path::Path) -> Result<BlockyAnimation> {
+    let contents = std::fs::read_to_string(path)?;
+    parse_blockyanim(&contents)
 }
 
 #[cfg(test)]
@@ -354,7 +500,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         assert_eq!(model.nodes.len(), 1);
         assert_eq!(model.nodes[0].id, "0");
@@ -379,7 +525,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         assert_eq!(model.lod, Some("auto".to_string()));
         assert_eq!(model.format, Some("character".to_string()));
@@ -412,7 +558,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let node = &model.nodes[0];
         assert!(node.shape.is_some());
@@ -459,7 +605,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let node = &model.nodes[0];
         let shape = node.shape.as_ref().unwrap();
@@ -491,7 +637,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         assert_eq!(model.nodes[0].children.len(), 1);
         assert_eq!(model.nodes[0].children[0].name, "Child");
@@ -535,18 +681,18 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let shape = model.nodes[0].shape.as_ref().unwrap();
         assert!(shape.texture_layout.front.is_some());
         assert!(shape.texture_layout.back.is_some());
-        
+
         let front = shape.texture_layout.front.unwrap();
         assert_eq!(front.offset.x, 0.0);
         assert_eq!(front.offset.y, 0.0);
         assert!(!front.mirror.x);
         assert_eq!(front.angle.as_degrees(), 0);
-        
+
         let back = shape.texture_layout.back.unwrap();
         assert_eq!(back.offset.x, 64.0);
         assert!(back.mirror.x);
@@ -580,7 +726,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let shape = model.nodes[0].shape.as_ref().unwrap();
         assert!(shape.texture_layout.front.is_none());
@@ -611,7 +757,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let shape = model.nodes[0].shape.as_ref().unwrap();
         assert_eq!(shape.shape_type, ShapeType::None);
@@ -632,7 +778,7 @@ mod tests {
             ]
         }
         "#;
-        
+
         let model = parse_blockymodel(json).unwrap();
         let quat = model.nodes[0].orientation;
         assert_eq!(quat.x, 0.0);
@@ -685,6 +831,146 @@ mod tests {
             assert!(model.nodes[0].shape.is_some());
             let shape = model.nodes[0].shape.as_ref().unwrap();
             assert_eq!(shape.shape_type, ShapeType::Box);
+        }
+    }
+
+    // ==========================================================================
+    // Animation Parsing Tests
+    // ==========================================================================
+
+    #[test]
+    fn test_parse_minimal_blockyanim() {
+        let json = r#"
+        {
+            "duration": 60,
+            "holdLastKeyframe": false,
+            "nodeAnimations": {},
+            "formatVersion": 1
+        }
+        "#;
+
+        let anim = parse_blockyanim(json).unwrap();
+        assert_eq!(anim.duration, 60);
+        assert!(!anim.hold_last_keyframe);
+        assert!(anim.node_animations.is_empty());
+        assert_eq!(anim.format_version, Some(1));
+    }
+
+    #[test]
+    fn test_parse_blockyanim_with_position_keyframes() {
+        let json = r#"
+        {
+            "duration": 30,
+            "nodeAnimations": {
+                "Pelvis": {
+                    "position": [
+                        { "time": 0, "delta": { "x": 0, "y": -0.925, "z": -0.15 }, "interpolationType": "smooth" },
+                        { "time": 30, "delta": { "x": 0, "y": -0.5, "z": 0 }, "interpolationType": "smooth" }
+                    ],
+                    "orientation": [],
+                    "shapeStretch": [],
+                    "shapeVisible": [],
+                    "shapeUvOffset": []
+                }
+            }
+        }
+        "#;
+
+        let anim = parse_blockyanim(json).unwrap();
+        assert_eq!(anim.duration, 30);
+
+        let pelvis = anim.node_animations.get("Pelvis").unwrap();
+        assert_eq!(pelvis.position.len(), 2);
+        assert_eq!(pelvis.position[0].time, 0);
+        assert_eq!(pelvis.position[0].delta.y, -0.925);
+        assert_eq!(
+            pelvis.position[0].interpolation_type,
+            InterpolationType::Smooth
+        );
+        assert_eq!(pelvis.position[1].time, 30);
+    }
+
+    #[test]
+    fn test_parse_blockyanim_with_orientation_keyframes() {
+        let json = r#"
+        {
+            "duration": 60,
+            "nodeAnimations": {
+                "R-Thigh": {
+                    "position": [],
+                    "orientation": [
+                        { "time": 0, "delta": { "x": -0.021637, "y": -0.006414, "z": -0.026289, "w": 0.9994 }, "interpolationType": "smooth" },
+                        { "time": 30, "delta": { "x": 0.000169, "y": -0.00546, "z": -0.026107, "w": 0.999644 }, "interpolationType": "smooth" }
+                    ],
+                    "shapeStretch": [],
+                    "shapeVisible": [],
+                    "shapeUvOffset": []
+                }
+            }
+        }
+        "#;
+
+        let anim = parse_blockyanim(json).unwrap();
+        let thigh = anim.node_animations.get("R-Thigh").unwrap();
+        assert_eq!(thigh.orientation.len(), 2);
+        assert_eq!(thigh.orientation[0].time, 0);
+        assert!((thigh.orientation[0].delta.x - (-0.021637)).abs() < 0.0001);
+        assert!((thigh.orientation[0].delta.w - 0.9994).abs() < 0.0001);
+    }
+
+    #[test]
+    fn test_parse_blockyanim_interpolation_types() {
+        let json = r#"
+        {
+            "duration": 60,
+            "nodeAnimations": {
+                "Test": {
+                    "position": [
+                        { "time": 0, "delta": { "x": 0, "y": 0, "z": 0 }, "interpolationType": "smooth" },
+                        { "time": 20, "delta": { "x": 1, "y": 1, "z": 1 }, "interpolationType": "linear" },
+                        { "time": 40, "delta": { "x": 2, "y": 2, "z": 2 }, "interpolationType": "step" }
+                    ],
+                    "orientation": [],
+                    "shapeStretch": [],
+                    "shapeVisible": [],
+                    "shapeUvOffset": []
+                }
+            }
+        }
+        "#;
+
+        let anim = parse_blockyanim(json).unwrap();
+        let test = anim.node_animations.get("Test").unwrap();
+        assert_eq!(
+            test.position[0].interpolation_type,
+            InterpolationType::Smooth
+        );
+        assert_eq!(
+            test.position[1].interpolation_type,
+            InterpolationType::Linear
+        );
+        assert_eq!(test.position[2].interpolation_type, InterpolationType::Step);
+    }
+
+    #[test]
+    fn test_parse_idle_blockyanim_file() {
+        // Test parsing the actual Idle.blockyanim file
+        let path =
+            std::path::Path::new("assets/Common/Characters/Animations/Default/Idle.blockyanim");
+        if path.exists() {
+            let anim = parse_blockyanim_from_file(path).unwrap();
+            assert_eq!(anim.duration, 60);
+
+            // Should have animations for various body parts
+            assert!(anim.node_animations.contains_key("Pelvis"));
+            assert!(anim.node_animations.contains_key("R-Thigh"));
+            assert!(anim.node_animations.contains_key("L-Thigh"));
+            assert!(anim.node_animations.contains_key("Chest"));
+            assert!(anim.node_animations.contains_key("Head"));
+
+            // Pelvis should have position keyframes
+            let pelvis = anim.node_animations.get("Pelvis").unwrap();
+            assert!(!pelvis.position.is_empty());
         }
     }
 }
