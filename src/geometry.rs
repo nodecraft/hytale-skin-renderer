@@ -33,9 +33,20 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
     let half_y = size.y / 2.0;
     let half_z = size.z / 2.0;
     
+    // Shape offset positions the geometry relative to the node
+    // Shape stretch scales the geometry (can be negative for mirroring)
+    // Vertices are created centered at origin, then transform applies stretch and offset
+    let offset = crate::math::vec3_from_blockymodel(shape.offset);
+    let stretch = crate::math::vec3_from_blockymodel(shape.stretch);
+    
+    // Build transform: scale around origin, then translate by offset, then apply world transform
+    // The offset positions the scaled geometry relative to the node's origin
+    let shape_transform = Mat4::from_translation(offset) * Mat4::from_scale(stretch);
+    let final_transform = transform * shape_transform;
+    
     let mut faces = Vec::new();
     
-    // Front face (+Z)
+    // Front face (+Z) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
             Vec3::new(-half_x, -half_y, half_z),
@@ -45,10 +56,10 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         ],
         Vec3::new(0.0, 0.0, 1.0),
         "front",
-        transform,
+        final_transform,
     ));
     
-    // Back face (-Z)
+    // Back face (-Z) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
             Vec3::new(half_x, -half_y, -half_z),
@@ -58,10 +69,10 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         ],
         Vec3::new(0.0, 0.0, -1.0),
         "back",
-        transform,
+        final_transform,
     ));
     
-    // Right face (+X)
+    // Right face (+X) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
             Vec3::new(half_x, -half_y, half_z),
@@ -71,10 +82,10 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         ],
         Vec3::new(1.0, 0.0, 0.0),
         "right",
-        transform,
+        final_transform,
     ));
     
-    // Left face (-X)
+    // Left face (-X) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
             Vec3::new(-half_x, -half_y, -half_z),
@@ -84,10 +95,10 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         ],
         Vec3::new(-1.0, 0.0, 0.0),
         "left",
-        transform,
+        final_transform,
     ));
     
-    // Top face (+Y)
+    // Top face (+Y) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
             Vec3::new(-half_x, half_y, half_z),
@@ -97,10 +108,10 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         ],
         Vec3::new(0.0, 1.0, 0.0),
         "top",
-        transform,
+        final_transform,
     ));
     
-    // Bottom face (-Y)
+    // Bottom face (-Y) - vertices at origin, offset and stretch applied via transform
     faces.push(create_face(
         &[
             Vec3::new(-half_x, -half_y, -half_z),
@@ -110,7 +121,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         ],
         Vec3::new(0.0, -1.0, 0.0),
         "bottom",
-        transform,
+        final_transform,
     ));
     
     // If double-sided, add reversed faces
@@ -137,6 +148,17 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
 fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
     let size = shape.settings.size.unwrap_or(Vector3 { x: 1.0, y: 1.0, z: 0.0 });
     let normal = shape.settings.normal.unwrap_or(QuadNormal::PosZ);
+    
+    // Shape offset positions the geometry relative to the node
+    // Shape stretch scales the geometry (can be negative for mirroring)
+    // Vertices are created centered at origin, then transform applies stretch and offset
+    let offset = crate::math::vec3_from_blockymodel(shape.offset);
+    let stretch = crate::math::vec3_from_blockymodel(shape.stretch);
+    
+    // Build transform: scale around origin, then translate by offset, then apply world transform
+    // The offset positions the scaled geometry relative to the node's origin
+    let shape_transform = Mat4::from_translation(offset) * Mat4::from_scale(stretch);
+    let final_transform = transform * shape_transform;
     
     let (vertices, normal_vec, face_name) = match normal {
         QuadNormal::PosX => {
@@ -225,13 +247,13 @@ fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         }
     };
     
-    let mut faces = vec![create_face(&vertices, normal_vec, face_name, transform)];
+    let mut faces = vec![create_face(&vertices, normal_vec, face_name, final_transform)];
     
     // If double-sided, add reversed face
     if shape.double_sided {
         let mut reversed_vertices = vertices.clone();
         reversed_vertices.reverse();
-        faces.push(create_face(&reversed_vertices, -normal_vec, face_name, transform));
+        faces.push(create_face(&reversed_vertices, -normal_vec, face_name, final_transform));
     }
     
     faces

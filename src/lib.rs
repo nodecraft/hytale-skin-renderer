@@ -38,7 +38,8 @@ pub fn render_blockymodel_to_png(
         if let Some(ref shape) = node.shape {
             let geometry = geometry::generate_geometry(shape, *transform);
             for face in geometry {
-                faces.push((face, *transform));
+                // Pass shape information along with face for texture layout
+                faces.push((face, *transform, Some(shape.clone())));
             }
         }
     }

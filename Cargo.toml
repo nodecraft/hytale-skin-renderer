@@ -16,6 +16,10 @@ path = "src/main.rs"
 name = "render-pelvis"
 path = "src/bin/render_pelvis.rs"
 
+[[bin]]
+name = "render-thighs"
+path = "src/bin/render_pelvis.rs"
+
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

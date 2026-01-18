@@ -18,17 +18,21 @@ struct RenderFace {
 }
 
 /// Render a scene to a 2D image
+/// 
+/// Accepts faces with optional shape information for texture layout.
+/// If shape is None, default UV coordinates are used.
 pub fn render_scene(
-    faces: &[(Face, glam::Mat4)],
+    faces: &[(Face, glam::Mat4, Option<crate::models::Shape>)],
     texture: &Texture,
     camera: &Camera,
     output_width: u32,
     output_height: u32,
 ) -> Result<RgbaImage> {
-    render_scene_with_shape(faces, texture, camera, output_width, output_height, None)
+    render_scene_with_shape_debug(faces, texture, camera, output_width, output_height, false)
 }
 
-/// Render a scene to a 2D image with optional shape for texture layout
+/// Render a scene to a 2D image with optional shape for texture layout (deprecated - use render_scene with per-face shapes)
+#[deprecated(note = "Use render_scene with per-face shape information instead")]
 pub fn render_scene_with_shape(
     faces: &[(Face, glam::Mat4)],
     texture: &Texture,
@@ -37,18 +41,22 @@ pub fn render_scene_with_shape(
     output_height: u32,
     shape: Option<&crate::models::Shape>,
 ) -> Result<RgbaImage> {
-    render_scene_with_shape_debug(faces, texture, camera, output_width, output_height, shape, false)
+    // Convert old API to new API
+    let faces_with_shapes: Vec<(Face, glam::Mat4, Option<crate::models::Shape>)> = faces
+        .iter()
+        .map(|(face, transform)| (face.clone(), *transform, shape.cloned()))
+        .collect();
+    render_scene_with_shape_debug(&faces_with_shapes, texture, camera, output_width, output_height, false)
 }
 
 /// Render a scene to a 2D image with optional shape and debug mode
 /// Debug mode colors faces by direction: front=red, back=green, left=blue, right=yellow, top=cyan, bottom=magenta
 pub fn render_scene_with_shape_debug(
-    faces: &[(Face, glam::Mat4)],
+    faces: &[(Face, glam::Mat4, Option<crate::models::Shape>)],
     texture: &Texture,
     camera: &Camera,
     output_width: u32,
     output_height: u32,
-    shape: Option<&crate::models::Shape>,
     debug_mode: bool,
 ) -> Result<RgbaImage> {
     let mut image = RgbaImage::new(output_width, output_height);
@@ -56,7 +64,7 @@ pub fn render_scene_with_shape_debug(
     // Project all faces to screen space
     let mut render_faces: Vec<RenderFace> = Vec::new();
     
-    for (face, transform) in faces {
+    for (face, _transform, shape) in faces {
         let mut screen_vertices = Vec::new();
         let mut all_visible = true;
         
@@ -67,8 +75,10 @@ pub fn render_scene_with_shape_debug(
                 z: vertex.position.z,
             };
             
-            if let Some((x, y, depth)) = camera.project_point(world_pos, output_width, output_height) {
-                screen_vertices.push((x, y, depth));
+            if let Some((x, y, _clip_depth)) = camera.project_point(world_pos, output_width, output_height) {
+                // Use view-space depth for more accurate sorting (avoids precision issues with clip-space)
+                let view_depth = camera.calculate_depth(world_pos);
+                screen_vertices.push((x, y, view_depth));
             } else {
                 all_visible = false;
                 break;
@@ -80,15 +90,27 @@ pub fn render_scene_with_shape_debug(
                 screen_vertices,
                 texture_face: face.texture_face.clone(),
                 face_data: face.clone(),
-                shape: shape.cloned(), // Clone shape if provided
+                shape: shape.clone(), // Use shape from face tuple
             });
         }
     }
     
     // Sort by depth (back to front for correct rendering)
+    // Use view-space depth for better precision
     render_faces.sort_by(|a, b| {
         let depth_a = a.screen_vertices.iter().map(|v| v.2).sum::<f32>() / a.screen_vertices.len() as f32;
         let depth_b = b.screen_vertices.iter().map(|v| v.2).sum::<f32>() / b.screen_vertices.len() as f32;
+        
+        // #region agent log
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(".cursor/debug.log") {
+            let _ = writeln!(file, r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"renderer.rs:render_scene_with_shape_debug","message":"Depth comparison","data":{{"depthA":{:.6},"depthB":{:.6},"faceA":"{}","faceB":"{}"}},"timestamp":{}}}"#,
+                depth_a, depth_b, a.texture_face, b.texture_face,
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+        }
+        // #endregion
+        
         depth_b.partial_cmp(&depth_a).unwrap_or(std::cmp::Ordering::Equal)
     });
     
@@ -361,7 +383,7 @@ mod tests {
         let texture = create_test_texture();
         let camera = Camera::default_isometric();
         
-        let face_data: Vec<(Face, Mat4)> = faces.into_iter().map(|f| (f, Mat4::IDENTITY)).collect();
+        let face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = faces.into_iter().map(|f| (f, Mat4::IDENTITY, Some(shape.clone()))).collect();
         let result = render_scene(&face_data, &texture, &camera, 100, 100);
         
         assert!(result.is_ok());
@@ -382,9 +404,9 @@ mod tests {
         let texture = create_test_texture();
         let camera = Camera::default_isometric();
         
-        let mut face_data: Vec<(Face, Mat4)> = Vec::new();
-        face_data.extend(faces1.into_iter().map(|f| (f, transform1)));
-        face_data.extend(faces2.into_iter().map(|f| (f, transform2)));
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data.extend(faces1.into_iter().map(|f| (f, transform1, Some(shape.clone()))));
+        face_data.extend(faces2.into_iter().map(|f| (f, transform2, Some(shape.clone()))));
         
         let result = render_scene(&face_data, &texture, &camera, 100, 100);
         assert!(result.is_ok());
@@ -406,7 +428,7 @@ mod tests {
         let faces = generate_geometry(&shape, Mat4::IDENTITY);
         let camera = Camera::default_isometric();
         
-        let face_data: Vec<(Face, Mat4)> = faces.into_iter().map(|f| (f, Mat4::IDENTITY)).collect();
+        let face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = faces.into_iter().map(|f| (f, Mat4::IDENTITY, Some(shape.clone()))).collect();
         let result = render_scene(&face_data, &texture, &camera, 100, 100);
         
         assert!(result.is_ok());
@@ -426,9 +448,9 @@ mod tests {
         let faces_back = generate_geometry(&shape, transform_back);
         let faces_front = generate_geometry(&shape, transform_front);
         
-        let mut face_data: Vec<(Face, Mat4)> = Vec::new();
-        face_data.extend(faces_back.into_iter().map(|f| (f, transform_back)));
-        face_data.extend(faces_front.into_iter().map(|f| (f, transform_front)));
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data.extend(faces_back.into_iter().map(|f| (f, transform_back, Some(shape.clone()))));
+        face_data.extend(faces_front.into_iter().map(|f| (f, transform_front, Some(shape.clone()))));
         
         let result = render_scene(&face_data, &texture, &camera, 100, 100);
         assert!(result.is_ok());
@@ -447,9 +469,9 @@ mod tests {
         let faces1 = generate_geometry(&shape, transform1);
         let faces2 = generate_geometry(&shape, transform2);
         
-        let mut face_data: Vec<(Face, Mat4)> = Vec::new();
-        face_data.extend(faces1.into_iter().map(|f| (f, transform1)));
-        face_data.extend(faces2.into_iter().map(|f| (f, transform2)));
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data.extend(faces1.into_iter().map(|f| (f, transform1, Some(shape.clone()))));
+        face_data.extend(faces2.into_iter().map(|f| (f, transform2, Some(shape.clone()))));
         
         let result = render_scene(&face_data, &texture, &camera, 100, 100);
         assert!(result.is_ok());
