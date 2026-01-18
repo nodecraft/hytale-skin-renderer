@@ -14,6 +14,7 @@ struct RenderFace {
     screen_vertices: Vec<(f32, f32, f32)>, // (x, y, depth)
     texture_face: String,
     face_data: Face,
+    shape: Option<crate::models::Shape>, // Store shape for texture layout access
 }
 
 /// Render a scene to a 2D image
@@ -23,6 +24,32 @@ pub fn render_scene(
     camera: &Camera,
     output_width: u32,
     output_height: u32,
+) -> Result<RgbaImage> {
+    render_scene_with_shape(faces, texture, camera, output_width, output_height, None)
+}
+
+/// Render a scene to a 2D image with optional shape for texture layout
+pub fn render_scene_with_shape(
+    faces: &[(Face, glam::Mat4)],
+    texture: &Texture,
+    camera: &Camera,
+    output_width: u32,
+    output_height: u32,
+    shape: Option<&crate::models::Shape>,
+) -> Result<RgbaImage> {
+    render_scene_with_shape_debug(faces, texture, camera, output_width, output_height, shape, false)
+}
+
+/// Render a scene to a 2D image with optional shape and debug mode
+/// Debug mode colors faces by direction: front=red, back=green, left=blue, right=yellow, top=cyan, bottom=magenta
+pub fn render_scene_with_shape_debug(
+    faces: &[(Face, glam::Mat4)],
+    texture: &Texture,
+    camera: &Camera,
+    output_width: u32,
+    output_height: u32,
+    shape: Option<&crate::models::Shape>,
+    debug_mode: bool,
 ) -> Result<RgbaImage> {
     let mut image = RgbaImage::new(output_width, output_height);
     
@@ -53,6 +80,7 @@ pub fn render_scene(
                 screen_vertices,
                 texture_face: face.texture_face.clone(),
                 face_data: face.clone(),
+                shape: shape.cloned(), // Clone shape if provided
             });
         }
     }
@@ -66,28 +94,125 @@ pub fn render_scene(
     
     // Render each face
     for render_face in &render_faces {
-        render_face_to_image(&mut image, render_face, texture)?;
+        if debug_mode {
+            render_face_to_image_debug(&mut image, render_face)?;
+        } else {
+            render_face_to_image(&mut image, render_face, texture, render_face.shape.as_ref())?;
+        }
     }
     
     Ok(image)
+}
+
+/// Get debug color for a face direction
+fn get_debug_color(face_name: &str) -> image::Rgba<u8> {
+    match face_name {
+        "front" => image::Rgba([255, 0, 0, 255]),     // Red
+        "back" => image::Rgba([0, 255, 0, 255]),    // Green
+        "left" => image::Rgba([0, 0, 255, 255]),     // Blue
+        "right" => image::Rgba([255, 255, 0, 255]),  // Yellow
+        "top" => image::Rgba([0, 255, 255, 255]),    // Cyan
+        "bottom" => image::Rgba([255, 0, 255, 255]), // Magenta
+        _ => image::Rgba([128, 128, 128, 255]),     // Gray for unknown
+    }
+}
+
+/// Render face with debug colors (no texture, just colored faces)
+fn render_face_to_image_debug(
+    image: &mut RgbaImage,
+    render_face: &RenderFace,
+) -> Result<()> {
+    if render_face.screen_vertices.len() < 3 {
+        return Ok(()); // Need at least 3 vertices for a triangle
+    }
+    
+    let debug_color = get_debug_color(&render_face.texture_face);
+    
+    // Render as triangles (quad = 2 triangles)
+    let vertices = &render_face.screen_vertices;
+    
+    if vertices.len() == 4 {
+        // Quad: render as two triangles
+        render_triangle_debug(image, &[vertices[0], vertices[1], vertices[2]], debug_color)?;
+        render_triangle_debug(image, &[vertices[0], vertices[2], vertices[3]], debug_color)?;
+    } else if vertices.len() >= 3 {
+        // Triangle or polygon: render first triangle
+        render_triangle_debug(image, &[vertices[0], vertices[1], vertices[2]], debug_color)?;
+    }
+    
+    Ok(())
+}
+
+fn render_triangle_debug(
+    image: &mut RgbaImage,
+    vertices: &[(f32, f32, f32)],
+    color: image::Rgba<u8>,
+) -> Result<()> {
+    if vertices.len() != 3 {
+        return Ok(());
+    }
+    
+    let (x0, y0, _) = vertices[0];
+    let (x1, y1, _) = vertices[1];
+    let (x2, y2, _) = vertices[2];
+    
+    // Find bounding box
+    let min_x = x0.min(x1).min(x2).max(0.0) as u32;
+    let max_x = x0.max(x1).max(x2).min(image.width() as f32) as u32;
+    let min_y = y0.min(y1).min(y2).max(0.0) as u32;
+    let max_y = y0.max(y1).max(y2).min(image.height() as f32) as u32;
+    
+    // Rasterize triangle
+    for y in min_y..=max_y.min(image.height() - 1) {
+        for x in min_x..=max_x.min(image.width() - 1) {
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            
+            // Barycentric coordinates
+            let (u, v, w) = barycentric_coords(px, py, x0, y0, x1, y1, x2, y2);
+            
+            if u >= 0.0 && v >= 0.0 && w >= 0.0 {
+                // Inside triangle - use debug color
+                image.put_pixel(x, y, color);
+            }
+        }
+    }
+    
+    Ok(())
 }
 
 fn render_face_to_image(
     image: &mut RgbaImage,
     render_face: &RenderFace,
     texture: &Texture,
+    shape: Option<&crate::models::Shape>,
 ) -> Result<()> {
     if render_face.screen_vertices.len() < 3 {
         return Ok(()); // Need at least 3 vertices for a triangle
     }
     
-    // Get texture face mapping (simplified - would need actual shape data)
-    // For now, we'll use a default UV face
-    let uv_face = crate::models::UvFace {
+    // Get texture face mapping from shape, or use default
+    let uv_face = if let Some(s) = shape {
+        // Get the UV face for this texture face name (front, back, left, right, top, bottom)
+        match render_face.texture_face.as_str() {
+            "front" => s.texture_layout.front,
+            "back" => s.texture_layout.back,
+            "left" => s.texture_layout.left,
+            "right" => s.texture_layout.right,
+            "top" => s.texture_layout.top,
+            "bottom" => s.texture_layout.bottom,
+            _ => None,
+        }
+    } else {
+        None
+    };
+    
+    // Use the UV face from shape, or default if not found
+    let uv_face = uv_face.unwrap_or_else(|| crate::models::UvFace {
         offset: crate::models::UvOffset { x: 0.0, y: 0.0 },
         mirror: crate::models::UvMirror { x: false, y: false },
         angle: crate::models::UvAngle(0),
-    };
+    });
     
     // Render as triangles (quad = 2 triangles)
     let vertices = &render_face.screen_vertices;
