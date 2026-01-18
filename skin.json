@@ -1,0 +1,24 @@
+{
+	"skin": {
+		"bodyCharacteristic": "Default.10",
+		"underwear": "Bra.Blue",
+		"face": "Face_Neutral_Freckles",
+		"ears": "Default",
+		"mouth": "Mouth_Thin",
+		"haircut": "WavyShort.BrownDark",
+		"facialHair": null,
+		"eyebrows": "Medium.BrownDark",
+		"eyes": "Plain_Eyes.Turquoise",
+		"pants": "Pants_Wasteland_Marauder.Orange",
+		"overpants": "LongSocks_Torn.Torn",
+		"undertop": "Voidbearer_CursedArm.Purple",
+		"overtop": "Merchant_Tunic.Turquoise",
+		"shoes": "Sneakers_Wasteland_Marauder.Brown",
+		"headAccessory": "Battleworn_Helm.Green",
+		"faceAccessory": null,
+		"earAccessory": null,
+		"skinFeature": null,
+		"gloves": null,
+		"cape": "Cape_Wasteland_Marauder.Red.NoNeck"
+	}
+}
