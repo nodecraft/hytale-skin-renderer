@@ -15,6 +15,7 @@ struct RenderFace {
     texture_face: String,
     face_data: Face,
     shape: Option<crate::models::Shape>, // Store shape for texture layout access
+    part_index: usize,                   // Index to differentiate body parts for debug colors
 }
 
 /// Render a scene to a 2D image
@@ -71,7 +72,22 @@ pub fn render_scene_with_shape_debug(
     // Project all faces to screen space
     let mut render_faces: Vec<RenderFace> = Vec::new();
 
+    // Track unique shapes to assign part indices for debug coloring
+    let mut shape_to_index: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut next_part_index = 0usize;
+
     for (face, _transform, shape) in faces {
+        // Determine part index based on shape pointer (each unique shape = different body part)
+        let part_index = if let Some(ref s) = shape {
+            let shape_ptr = s as *const _ as usize;
+            *shape_to_index.entry(shape_ptr).or_insert_with(|| {
+                let idx = next_part_index;
+                next_part_index += 1;
+                idx
+            })
+        } else {
+            0
+        };
         let mut screen_vertices = Vec::new();
         let mut all_visible = true;
 
@@ -100,6 +116,7 @@ pub fn render_scene_with_shape_debug(
                 texture_face: face.texture_face.clone(),
                 face_data: face.clone(),
                 shape: shape.clone(), // Use shape from face tuple
+                part_index,
             });
         }
     }
@@ -135,17 +152,30 @@ pub fn render_scene_with_shape_debug(
     Ok(image)
 }
 
-/// Get debug color for a face direction
-fn get_debug_color(face_name: &str) -> image::Rgba<u8> {
-    match face_name {
-        "front" => image::Rgba([255, 0, 0, 255]),    // Red
-        "back" => image::Rgba([0, 255, 0, 255]),     // Green
-        "left" => image::Rgba([0, 0, 255, 255]),     // Blue
-        "right" => image::Rgba([255, 255, 0, 255]),  // Yellow
-        "top" => image::Rgba([0, 255, 255, 255]),    // Cyan
-        "bottom" => image::Rgba([255, 0, 255, 255]), // Magenta
-        _ => image::Rgba([128, 128, 128, 255]),      // Gray for unknown
-    }
+/// Get debug color for a face direction, varied by part index for differentiation
+fn get_debug_color(face_name: &str, part_index: usize) -> image::Rgba<u8> {
+    // Base colors for each face direction
+    let base_color: (f32, f32, f32) = match face_name {
+        "front" => (255.0, 0.0, 0.0),     // Red
+        "back" => (0.0, 255.0, 0.0),      // Green
+        "left" => (0.0, 0.0, 255.0),      // Blue
+        "right" => (255.0, 255.0, 0.0),   // Yellow
+        "top" => (0.0, 255.0, 255.0),     // Cyan
+        "bottom" => (255.0, 0.0, 255.0),  // Magenta
+        _ => (128.0, 128.0, 128.0),       // Gray for unknown
+    };
+
+    // Vary brightness based on part index (cycle through 5 brightness levels)
+    // This creates distinct shades: 100%, 85%, 70%, 55%, 40% brightness
+    let brightness_levels = [1.0, 0.85, 0.70, 0.55, 0.80];
+    let brightness = brightness_levels[part_index % brightness_levels.len()];
+
+    // Apply brightness and clamp
+    let r = (base_color.0 * brightness).min(255.0) as u8;
+    let g = (base_color.1 * brightness).min(255.0) as u8;
+    let b = (base_color.2 * brightness).min(255.0) as u8;
+
+    image::Rgba([r, g, b, 255])
 }
 
 /// Render face with debug colors (no texture, just colored faces)
@@ -154,7 +184,7 @@ fn render_face_to_image_debug(image: &mut RgbaImage, render_face: &RenderFace) -
         return Ok(()); // Need at least 3 vertices for a triangle
     }
 
-    let debug_color = get_debug_color(&render_face.texture_face);
+    let debug_color = get_debug_color(&render_face.texture_face, render_face.part_index);
 
     // Render as triangles (quad = 2 triangles)
     let vertices = &render_face.screen_vertices;
