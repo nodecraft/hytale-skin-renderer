@@ -50,15 +50,17 @@ impl AnimationPose {
 pub fn sample_animation(animation: &BlockyAnimation, frame: f32) -> AnimationPose {
     let mut pose = AnimationPose::new();
 
+    let duration = animation.duration as f32;
+
     // Wrap frame to animation duration (looping)
     let wrapped_frame = if animation.duration > 0 {
-        frame % animation.duration as f32
+        frame % duration
     } else {
         0.0
     };
 
     for (node_name, node_anim) in &animation.node_animations {
-        let node_pose = sample_node_animation(node_anim, wrapped_frame);
+        let node_pose = sample_node_animation(node_anim, wrapped_frame, duration);
 
         // Only add if there's actual pose data
         if node_pose.position_delta.is_some() || node_pose.orientation_delta.is_some() {
@@ -70,21 +72,26 @@ pub fn sample_animation(animation: &BlockyAnimation, frame: f32) -> AnimationPos
 }
 
 /// Sample animation data for a single node
-fn sample_node_animation(node_anim: &NodeAnimation, frame: f32) -> NodePose {
+fn sample_node_animation(node_anim: &NodeAnimation, frame: f32, duration: f32) -> NodePose {
     NodePose {
-        position_delta: sample_position_keyframes(&node_anim.position, frame),
-        orientation_delta: sample_orientation_keyframes(&node_anim.orientation, frame),
+        position_delta: sample_position_keyframes(&node_anim.position, frame, duration),
+        orientation_delta: sample_orientation_keyframes(&node_anim.orientation, frame, duration),
     }
 }
 
 /// Sample position keyframes at a specific frame
-fn sample_position_keyframes(keyframes: &[PositionKeyframe], frame: f32) -> Option<Vector3> {
+fn sample_position_keyframes(
+    keyframes: &[PositionKeyframe],
+    frame: f32,
+    duration: f32,
+) -> Option<Vector3> {
     if keyframes.is_empty() {
         return None;
     }
 
-    // Find surrounding keyframes
-    let (before, after) = find_surrounding_keyframes(keyframes, frame, |kf| kf.time as f32);
+    // Find surrounding keyframes (with wrap info)
+    let (before, after, is_wrapped) =
+        find_surrounding_keyframes_with_wrap(keyframes, frame, duration, |kf| kf.time as f32);
 
     match (before, after) {
         (Some(kf), None) | (None, Some(kf)) => {
@@ -93,7 +100,13 @@ fn sample_position_keyframes(keyframes: &[PositionKeyframe], frame: f32) -> Opti
         }
         (Some(kf1), Some(kf2)) => {
             // Interpolate between two keyframes
-            let t = calculate_interpolation_factor(kf1.time as f32, kf2.time as f32, frame);
+            let t = calculate_interpolation_factor_wrapped(
+                kf1.time as f32,
+                kf2.time as f32,
+                frame,
+                duration,
+                is_wrapped,
+            );
             let t = apply_interpolation_curve(t, kf2.interpolation_type);
             Some(lerp_vector3(&kf1.delta, &kf2.delta, t))
         }
@@ -105,13 +118,15 @@ fn sample_position_keyframes(keyframes: &[PositionKeyframe], frame: f32) -> Opti
 fn sample_orientation_keyframes(
     keyframes: &[OrientationKeyframe],
     frame: f32,
+    duration: f32,
 ) -> Option<Quaternion> {
     if keyframes.is_empty() {
         return None;
     }
 
-    // Find surrounding keyframes
-    let (before, after) = find_surrounding_keyframes(keyframes, frame, |kf| kf.time as f32);
+    // Find surrounding keyframes (with wrap info)
+    let (before, after, is_wrapped) =
+        find_surrounding_keyframes_with_wrap(keyframes, frame, duration, |kf| kf.time as f32);
 
     match (before, after) {
         (Some(kf), None) | (None, Some(kf)) => {
@@ -120,7 +135,13 @@ fn sample_orientation_keyframes(
         }
         (Some(kf1), Some(kf2)) => {
             // Interpolate between two keyframes
-            let t = calculate_interpolation_factor(kf1.time as f32, kf2.time as f32, frame);
+            let t = calculate_interpolation_factor_wrapped(
+                kf1.time as f32,
+                kf2.time as f32,
+                frame,
+                duration,
+                is_wrapped,
+            );
             let t = apply_interpolation_curve(t, kf2.interpolation_type);
             Some(slerp_quaternion(&kf1.delta, &kf2.delta, t))
         }
@@ -128,27 +149,56 @@ fn sample_orientation_keyframes(
     }
 }
 
-/// Find the keyframes before and after a given time
-fn find_surrounding_keyframes<T, F>(
+/// Find the keyframes before and after a given time, with wrap-around support
+///
+/// Returns (before, after, is_wrapped) where is_wrapped indicates if we're
+/// interpolating across the loop boundary (from last keyframe to first)
+fn find_surrounding_keyframes_with_wrap<T, F>(
     keyframes: &[T],
     time: f32,
+    _duration: f32,
     get_time: F,
-) -> (Option<&T>, Option<&T>)
+) -> (Option<&T>, Option<&T>, bool)
 where
     F: Fn(&T) -> f32,
 {
     if keyframes.is_empty() {
-        return (None, None);
+        return (None, None, false);
     }
 
     // Single keyframe case
     if keyframes.len() == 1 {
-        return (Some(&keyframes[0]), None);
+        return (Some(&keyframes[0]), None, false);
     }
 
     let mut before: Option<&T> = None;
     let mut after: Option<&T> = None;
 
+    // Find min and max keyframe times
+    let first_kf = keyframes
+        .iter()
+        .min_by(|a, b| get_time(a).partial_cmp(&get_time(b)).unwrap());
+    let last_kf = keyframes
+        .iter()
+        .max_by(|a, b| get_time(a).partial_cmp(&get_time(b)).unwrap());
+
+    let first_time = first_kf.map(|k| get_time(k)).unwrap_or(0.0);
+    let last_time = last_kf.map(|k| get_time(k)).unwrap_or(0.0);
+
+    // Check if we're in a wrap-around region
+    // Case 1: time is before the first keyframe (wrap from last keyframe)
+    if time < first_time {
+        // Interpolating from last keyframe (previous cycle) to first keyframe
+        return (last_kf, first_kf, true);
+    }
+
+    // Case 2: time is after the last keyframe (wrap to first keyframe)
+    if time > last_time {
+        // Interpolating from last keyframe to first keyframe (next cycle)
+        return (last_kf, first_kf, true);
+    }
+
+    // Normal case: find surrounding keyframes
     for kf in keyframes {
         let kf_time = get_time(kf);
 
@@ -167,24 +217,58 @@ where
         }
     }
 
-    // Handle wraparound - if we're past all keyframes, use first and last
+    // If we have before but no after, we're at or past the last keyframe
+    // This shouldn't happen given the checks above, but handle it anyway
     if before.is_some() && after.is_none() {
-        // Find first keyframe for wraparound
-        let first = keyframes
-            .iter()
-            .min_by(|a, b| get_time(a).partial_cmp(&get_time(b)).unwrap());
-        after = first;
+        return (last_kf, first_kf, true);
     }
 
-    (before, after)
+    // If we have after but no before, we're before the first keyframe
+    if after.is_some() && before.is_none() {
+        return (last_kf, first_kf, true);
+    }
+
+    (before, after, false)
 }
 
-/// Calculate interpolation factor between two times
-fn calculate_interpolation_factor(t1: f32, t2: f32, current: f32) -> f32 {
-    if (t2 - t1).abs() < 0.0001 {
-        return 0.0;
+/// Calculate interpolation factor between two keyframe times, handling wrap-around
+///
+/// When `is_wrapped` is true, the "after" keyframe is logically at `t2 + duration`
+/// (it's the first keyframe of the next cycle)
+fn calculate_interpolation_factor_wrapped(
+    t1: f32,
+    t2: f32,
+    current: f32,
+    duration: f32,
+    is_wrapped: bool,
+) -> f32 {
+    if is_wrapped {
+        // Wrapped case: interpolating from last keyframe to first keyframe
+        // The effective time of the "after" keyframe is t2 + duration
+        let effective_t2 = t2 + duration;
+
+        // Current time might be before t1 (in wrap region at start of cycle)
+        // or after t1 (in wrap region at end of cycle)
+        let effective_current = if current < t1 {
+            // We're in the early part of the cycle, before the first keyframe
+            // Treat current as being in the previous cycle's time space
+            current + duration
+        } else {
+            current
+        };
+
+        let range = effective_t2 - t1;
+        if range.abs() < 0.0001 {
+            return 0.0;
+        }
+        ((effective_current - t1) / range).clamp(0.0, 1.0)
+    } else {
+        // Normal case
+        if (t2 - t1).abs() < 0.0001 {
+            return 0.0;
+        }
+        ((current - t1) / (t2 - t1)).clamp(0.0, 1.0)
     }
-    ((current - t1) / (t2 - t1)).clamp(0.0, 1.0)
 }
 
 /// Apply interpolation curve based on type
