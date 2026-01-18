@@ -11,6 +11,7 @@ pub mod models;
 pub mod output;
 pub mod renderer;
 pub mod scene;
+pub mod skin;
 pub mod texture;
 
 pub use error::Error;

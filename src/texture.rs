@@ -1,8 +1,9 @@
-//! Texture loading and UV coordinate mapping
+//! Texture loading, UV coordinate mapping, and tint gradient support
 
-use crate::error::{Error, Result};
-use crate::models::{UvAngle, UvFace, UvMirror, UvOffset};
+use crate::error::Result;
+use crate::models::{UvAngle, UvFace, UvOffset};
 use image::{DynamicImage, GenericImageView, Rgba};
+use std::path::Path;
 
 /// A loaded texture with dimensions
 #[derive(Debug, Clone)]
@@ -41,10 +42,60 @@ impl Texture {
     }
 
     /// Sample a pixel at UV coordinates (0.0 to 1.0 range)
+    /// 
+    /// Uses nearest-neighbor sampling with rounding for pixel-perfect rendering.
+    /// This ensures clean, sharp lines without smoothing artifacts.
     pub fn sample_uv(&self, u: f32, v: f32) -> Rgba<u8> {
-        let x = (u * self.width as f32).clamp(0.0, (self.width - 1) as f32) as u32;
-        let y = (v * self.height as f32).clamp(0.0, (self.height - 1) as f32) as u32;
+        // Round to nearest pixel for pixel-perfect sampling (no smoothing)
+        let x = (u * self.width as f32 + 0.5).clamp(0.0, (self.width - 1) as f32) as u32;
+        let y = (v * self.height as f32 + 0.5).clamp(0.0, (self.height - 1) as f32) as u32;
         self.image.get_pixel(x, y)
+    }
+
+    /// Sample a pixel using bilinear filtering for smoother, softer appearance
+    /// 
+    /// Interpolates between 4 neighboring pixels to create a smoother result.
+    /// This matches the softer appearance of in-game rendering.
+    pub fn sample_uv_bilinear(&self, u: f32, v: f32) -> Rgba<u8> {
+        let x = u * self.width as f32;
+        let y = v * self.height as f32;
+        
+        // Get the four surrounding pixels
+        let x0 = x.floor().clamp(0.0, (self.width - 1) as f32) as u32;
+        let y0 = y.floor().clamp(0.0, (self.height - 1) as f32) as u32;
+        let x1 = (x0 + 1).min(self.width - 1);
+        let y1 = (y0 + 1).min(self.height - 1);
+        
+        // Fractional parts for interpolation
+        let fx = x - x0 as f32;
+        let fy = y - y0 as f32;
+        
+        // Get the four corner pixels
+        let p00 = self.image.get_pixel(x0, y0);
+        let p10 = self.image.get_pixel(x1, y0);
+        let p01 = self.image.get_pixel(x0, y1);
+        let p11 = self.image.get_pixel(x1, y1);
+        
+        // Bilinear interpolation
+        let lerp = |a: u8, b: u8, t: f32| -> u8 {
+            ((a as f32 * (1.0 - t)) + (b as f32 * t)) as u8
+        };
+        
+        let lerp_rgba = |a: Rgba<u8>, b: Rgba<u8>, t: f32| -> Rgba<u8> {
+            Rgba([
+                lerp(a[0], b[0], t),
+                lerp(a[1], b[1], t),
+                lerp(a[2], b[2], t),
+                lerp(a[3], b[3], t),
+            ])
+        };
+        
+        // Interpolate horizontally first
+        let top = lerp_rgba(p00, p10, fx);
+        let bottom = lerp_rgba(p01, p11, fx);
+        
+        // Then interpolate vertically
+        lerp_rgba(top, bottom, fy)
     }
 
     /// Get a pixel at absolute coordinates
@@ -63,6 +114,148 @@ impl Texture {
             height,
         }
     }
+}
+
+/// A 1D tint gradient for colorizing greyscale textures
+///
+/// Hytale uses horizontal gradient images where:
+/// - Left (x=0) = darkest shade (shadows)
+/// - Right (x=width-1) = lightest shade (highlights)
+///
+/// The greyscale value from the texture is used as an X-coordinate
+/// lookup into this gradient.
+///
+/// For fabric materials (like Colored_Cotton), the lookup is inverted:
+/// dark greyscale values map to the bright end of the gradient.
+#[derive(Debug, Clone)]
+pub struct TintGradient {
+    /// The colors in the gradient from dark (index 0) to light (index len-1)
+    pixels: Vec<Rgba<u8>>,
+    /// Whether to invert the lookup (for fabric materials)
+    /// When true: dark greyscale → bright color, light greyscale → dark color
+    inverted: bool,
+    /// Brightness multiplier (1.0 = normal, >1.0 = brighter, <1.0 = darker)
+    brightness: f32,
+}
+
+impl TintGradient {
+    /// Load a tint gradient from a PNG file
+    pub fn from_file(path: &Path) -> Result<Self> {
+        let image = image::open(path)?;
+        Ok(Self::from_image(&image))
+    }
+
+    /// Create a tint gradient from an image
+    pub fn from_image(image: &DynamicImage) -> Self {
+        let (width, height) = image.dimensions();
+        let mut pixels = Vec::with_capacity(width as usize);
+
+        // Sample along the horizontal center of the gradient
+        let y = height / 2;
+        for x in 0..width {
+            pixels.push(image.get_pixel(x, y));
+        }
+
+        TintGradient {
+            pixels,
+            inverted: false,
+            brightness: 1.0,
+        }
+    }
+
+    /// Create a solid color "gradient" (no actual gradation)
+    pub fn solid(color: Rgba<u8>) -> Self {
+        TintGradient {
+            pixels: vec![color; 256],
+            inverted: false,
+            brightness: 1.0,
+        }
+    }
+
+    /// Create a white/identity gradient (outputs the greyscale value as RGB)
+    pub fn identity() -> Self {
+        let pixels: Vec<Rgba<u8>> = (0..=255)
+            .map(|i| Rgba([i as u8, i as u8, i as u8, 255]))
+            .collect();
+        TintGradient {
+            pixels,
+            inverted: false,
+            brightness: 1.0,
+        }
+    }
+
+    /// Set inverted lookup mode (for fabric materials)
+    ///
+    /// When inverted, dark greyscale values map to bright colors
+    /// and light greyscale values map to dark colors.
+    pub fn with_inverted(mut self, inverted: bool) -> Self {
+        self.inverted = inverted;
+        self
+    }
+
+    /// Set brightness multiplier (1.0 = normal, >1.0 = brighter, <1.0 = darker)
+    ///
+    /// This adjusts the greyscale value before lookup, allowing fine-tuning
+    /// of brightness without full inversion.
+    pub fn with_brightness(mut self, brightness: f32) -> Self {
+        self.brightness = brightness;
+        self
+    }
+
+    /// Lookup a color by greyscale value (0.0 = darkest, 1.0 = brightest)
+    ///
+    /// Uses precise floating point calculation for accurate gradient mapping.
+    pub fn lookup(&self, grey: f32) -> Rgba<u8> {
+        if self.pixels.is_empty() {
+            return Rgba([255, 255, 255, 255]);
+        }
+
+        // Use precise calculation: map grey (0.0-1.0) to gradient index
+        // Round to nearest for better precision than truncation
+        let len = self.pixels.len() as f32;
+        let index = (grey * (len - 1.0) + 0.5).clamp(0.0, len - 1.0) as usize;
+        self.pixels[index.min(self.pixels.len() - 1)]
+    }
+
+    /// Lookup by integer greyscale value (0-255)
+    ///
+    /// If the gradient is inverted, dark values map to bright colors.
+    /// Brightness multiplier is applied to adjust the effective greyscale value.
+    /// Uses precise integer math for cleaner, more defined lines.
+    pub fn lookup_u8(&self, grey: u8) -> Rgba<u8> {
+        let mut effective_grey = if self.inverted { 255 - grey } else { grey };
+        
+        // Apply brightness adjustment with precise clamping
+        if self.brightness != 1.0 {
+            effective_grey = ((effective_grey as f32 * self.brightness).round().clamp(0.0, 255.0)) as u8;
+        }
+        
+        // Convert to normalized float for lookup (preserves precision)
+        self.lookup(effective_grey as f32 / 255.0)
+    }
+
+    /// Get the number of colors in the gradient
+    pub fn len(&self) -> usize {
+        self.pixels.len()
+    }
+
+    /// Check if the gradient is empty
+    pub fn is_empty(&self) -> bool {
+        self.pixels.is_empty()
+    }
+}
+
+/// Apply a tint gradient to a greyscale pixel
+///
+/// Takes the luminance of the input pixel and uses it to lookup
+/// a color from the gradient.
+pub fn apply_tint(pixel: Rgba<u8>, gradient: &TintGradient) -> Rgba<u8> {
+    // Use the red channel as luminance (greyscale textures have R=G=B)
+    let luminance = pixel[0];
+    let mut tinted = gradient.lookup_u8(luminance);
+    // Preserve original alpha
+    tinted[3] = pixel[3];
+    tinted
 }
 
 /// Transform UV coordinates based on face settings
@@ -138,6 +331,55 @@ pub fn sample_face_texture(
     let uv_v = tex_v / texture.height as f32;
 
     texture.sample_uv(uv_u, uv_v)
+}
+
+/// Sample texture for a face using bilinear filtering for smoother appearance
+pub fn sample_face_texture_bilinear(
+    texture: &Texture,
+    face: &UvFace,
+    size_x: f32,
+    size_y: f32,
+    u: f32,
+    v: f32,
+) -> Rgba<u8> {
+    let (tex_u, tex_v) = transform_uv_coords(face, size_x, size_y, u, v);
+
+    // Convert to 0-1 UV coordinates
+    let uv_u = tex_u / texture.width as f32;
+    let uv_v = tex_v / texture.height as f32;
+
+    texture.sample_uv_bilinear(uv_u, uv_v)
+}
+
+/// Sample texture for a face with tint gradient applied
+///
+/// This samples the greyscale texture and uses the luminance value
+/// to look up the final color from the tint gradient.
+pub fn sample_face_texture_tinted(
+    texture: &Texture,
+    face: &UvFace,
+    size_x: f32,
+    size_y: f32,
+    u: f32,
+    v: f32,
+    tint: &TintGradient,
+) -> Rgba<u8> {
+    let pixel = sample_face_texture(texture, face, size_x, size_y, u, v);
+    apply_tint(pixel, tint)
+}
+
+/// Sample texture for a face with tint gradient applied using bilinear filtering
+pub fn sample_face_texture_tinted_bilinear(
+    texture: &Texture,
+    face: &UvFace,
+    size_x: f32,
+    size_y: f32,
+    u: f32,
+    v: f32,
+    tint: &TintGradient,
+) -> Rgba<u8> {
+    let pixel = sample_face_texture_bilinear(texture, face, size_x, size_y, u, v);
+    apply_tint(pixel, tint)
 }
 
 /// Map Hytale face name to texture face
@@ -377,5 +619,158 @@ mod tests {
 
         let pixel = sample_face_texture(&texture, &face, 8.0, 12.0, 0.0, 0.0);
         assert_eq!(pixel[3], 255); // Should be valid pixel
+    }
+
+    // TintGradient tests
+
+    fn create_test_gradient() -> TintGradient {
+        // Create a gradient from black to white
+        let mut img = RgbaImage::new(256, 1);
+        for x in 0..256 {
+            img.put_pixel(x, 0, Rgba([x as u8, x as u8, x as u8, 255]));
+        }
+        TintGradient::from_image(&image::DynamicImage::ImageRgba8(img))
+    }
+
+    fn create_colored_gradient() -> TintGradient {
+        // Create a gradient from dark brown to light peach (like skin tone)
+        let mut img = RgbaImage::new(256, 1);
+        for x in 0..256 {
+            let t = x as f32 / 255.0;
+            let r = (80.0 + t * 175.0) as u8; // 80 -> 255
+            let g = (40.0 + t * 180.0) as u8; // 40 -> 220
+            let b = (30.0 + t * 170.0) as u8; // 30 -> 200
+            img.put_pixel(x, 0, Rgba([r, g, b, 255]));
+        }
+        TintGradient::from_image(&image::DynamicImage::ImageRgba8(img))
+    }
+
+    #[test]
+    fn test_tint_gradient_identity() {
+        let gradient = TintGradient::identity();
+        assert_eq!(gradient.len(), 256);
+
+        // Black should return black
+        let black = gradient.lookup(0.0);
+        assert_eq!(black[0], 0);
+        assert_eq!(black[1], 0);
+        assert_eq!(black[2], 0);
+
+        // White should return white
+        let white = gradient.lookup(1.0);
+        assert_eq!(white[0], 255);
+        assert_eq!(white[1], 255);
+        assert_eq!(white[2], 255);
+
+        // Mid-grey should return mid-grey
+        let mid = gradient.lookup(0.5);
+        assert!((mid[0] as i32 - 127).abs() <= 1);
+    }
+
+    #[test]
+    fn test_tint_gradient_solid() {
+        let red = Rgba([255, 0, 0, 255]);
+        let gradient = TintGradient::solid(red);
+
+        // All lookups should return the same color
+        assert_eq!(gradient.lookup(0.0), red);
+        assert_eq!(gradient.lookup(0.5), red);
+        assert_eq!(gradient.lookup(1.0), red);
+    }
+
+    #[test]
+    fn test_tint_gradient_lookup() {
+        let gradient = create_test_gradient();
+
+        // Dark end
+        let dark = gradient.lookup(0.0);
+        assert!(dark[0] < 10);
+
+        // Light end
+        let light = gradient.lookup(1.0);
+        assert!(light[0] > 245);
+
+        // Middle
+        let mid = gradient.lookup(0.5);
+        assert!(mid[0] > 100 && mid[0] < 160);
+    }
+
+    #[test]
+    fn test_tint_gradient_lookup_u8() {
+        let gradient = create_test_gradient();
+
+        let dark = gradient.lookup_u8(0);
+        let light = gradient.lookup_u8(255);
+
+        assert!(dark[0] < 10);
+        assert!(light[0] > 245);
+    }
+
+    #[test]
+    fn test_apply_tint() {
+        let gradient = create_colored_gradient();
+
+        // Dark pixel should map to dark end of gradient
+        let dark_pixel = Rgba([50, 50, 50, 255]);
+        let tinted_dark = apply_tint(dark_pixel, &gradient);
+        // Should be brownish (more red than green/blue)
+        assert!(tinted_dark[0] > tinted_dark[2]);
+
+        // Light pixel should map to light end of gradient
+        let light_pixel = Rgba([200, 200, 200, 255]);
+        let tinted_light = apply_tint(light_pixel, &gradient);
+        // Should be lighter/peachy
+        assert!(tinted_light[0] > 150);
+        assert!(tinted_light[1] > 100);
+    }
+
+    #[test]
+    fn test_apply_tint_preserves_alpha() {
+        let gradient = TintGradient::identity();
+
+        // Transparent pixel
+        let transparent = Rgba([128, 128, 128, 64]);
+        let tinted = apply_tint(transparent, &gradient);
+        assert_eq!(tinted[3], 64); // Alpha preserved
+
+        // Opaque pixel
+        let opaque = Rgba([128, 128, 128, 255]);
+        let tinted = apply_tint(opaque, &gradient);
+        assert_eq!(tinted[3], 255); // Alpha preserved
+    }
+
+    #[test]
+    fn test_tint_gradient_clamps_out_of_range() {
+        let gradient = create_test_gradient();
+
+        // Values outside 0-1 should be clamped
+        let below = gradient.lookup(-0.5);
+        let at_zero = gradient.lookup(0.0);
+        assert_eq!(below, at_zero);
+
+        let above = gradient.lookup(1.5);
+        let at_one = gradient.lookup(1.0);
+        assert_eq!(above, at_one);
+    }
+
+    #[test]
+    fn test_tint_gradient_inverted() {
+        let gradient = create_test_gradient();
+        let inverted_gradient = create_test_gradient().with_inverted(true);
+
+        // Normal: dark grey (0) → dark color (left of gradient)
+        // Inverted: dark grey (0) → bright color (right of gradient)
+        let dark_normal = gradient.lookup_u8(0);
+        let dark_inverted = inverted_gradient.lookup_u8(0);
+
+        // Normal: bright grey (255) → bright color (right of gradient)
+        // Inverted: bright grey (255) → dark color (left of gradient)
+        let bright_normal = gradient.lookup_u8(255);
+        let bright_inverted = inverted_gradient.lookup_u8(255);
+
+        // Inverted dark should equal normal bright
+        assert_eq!(dark_inverted, bright_normal);
+        // Inverted bright should equal normal dark
+        assert_eq!(bright_inverted, dark_normal);
     }
 }

@@ -2,11 +2,13 @@
 
 use crate::camera::Camera;
 use crate::error::Result;
-use crate::geometry::{Face, Vertex};
-use crate::models::{Shape, TextureLayout, Vector3};
-use crate::texture::{sample_face_texture, Texture};
-use glam::Vec3;
-use image::{Rgba, RgbaImage};
+use crate::geometry::Face;
+use crate::models::Vector3;
+use crate::texture::{
+    sample_face_texture, sample_face_texture_bilinear, sample_face_texture_tinted,
+    sample_face_texture_tinted_bilinear, Texture, TintGradient,
+};
+use image::RgbaImage;
 
 /// A renderable face with screen coordinates
 #[derive(Debug, Clone)]
@@ -16,6 +18,87 @@ struct RenderFace {
     face_data: Face,
     shape: Option<crate::models::Shape>, // Store shape for texture layout access
     part_index: usize,                   // Index to differentiate body parts for debug colors
+    node_name: Option<String>,           // Node name for tint mapping
+}
+
+/// Configuration for body part tinting
+///
+/// Maps body part types to their tint gradients.
+#[derive(Debug, Clone)]
+pub struct TintConfig {
+    /// Tint for skin (body, head, hands, feet)
+    pub skin: TintGradient,
+    /// Tint for eyes (optional)
+    pub eyes: Option<TintGradient>,
+    /// Tint for hair and eyebrows (optional)
+    pub hair: Option<TintGradient>,
+    /// Tint for underwear (pelvis area) - brightness is automatically applied
+    pub underwear: Option<TintGradient>,
+}
+
+impl Default for TintConfig {
+    fn default() -> Self {
+        TintConfig {
+            skin: TintGradient::identity(),
+            eyes: None,
+            hair: None,
+            underwear: None,
+        }
+    }
+}
+
+impl TintConfig {
+    /// Create a tint config with just skin tint
+    pub fn with_skin(skin: TintGradient) -> Self {
+        TintConfig {
+            skin,
+            eyes: None,
+            hair: None,
+            underwear: None,
+        }
+    }
+
+    /// Set underwear tint with automatic brightness adjustment applied
+    ///
+    /// Brightness is automatically applied to underwear tints as fabric materials
+    /// (Colored_Cotton) need brightening for correct appearance. The precision
+    /// improvements ensure clean, defined lines.
+    pub fn with_underwear(mut self, underwear: TintGradient) -> Self {
+        // Use brightness adjustment (2.5) for color matching
+        // Precision improvements in gradient lookup ensure clean, defined lines
+        self.underwear = Some(underwear.with_brightness(2.5));
+        self
+    }
+
+    /// Get the appropriate tint gradient for a body part based on its node name
+    pub fn get_tint_for_node(&self, node_name: &str) -> &TintGradient {
+        // Pelvis uses underwear tint (underwear is baked into the pelvis texture)
+        if node_name == "Pelvis" {
+            if let Some(ref underwear) = self.underwear {
+                return underwear;
+            }
+        }
+
+        // Check for eye-related nodes
+        if node_name.contains("Eye")
+            && !node_name.contains("Eyelid")
+            && !node_name.contains("Eyebrow")
+        {
+            if let Some(ref eyes) = self.eyes {
+                return eyes;
+            }
+        }
+
+        // Check for hair-related nodes (eyebrows use hair color)
+        if node_name.contains("Hair") || node_name.contains("Eyebrow") {
+            if let Some(ref hair) = self.hair {
+                return hair;
+            }
+        }
+
+        // Default to skin tint for everything else (body, head, hands, etc.)
+        &self.skin
+    }
 }
 
 /// Render a scene to a 2D image
@@ -30,6 +113,86 @@ pub fn render_scene(
     output_height: u32,
 ) -> Result<RgbaImage> {
     render_scene_with_shape_debug(faces, texture, camera, output_width, output_height, false)
+}
+
+/// Render configuration options
+#[derive(Debug, Clone, Copy)]
+pub struct RenderConfig {
+    /// Use bilinear filtering for smoother, softer appearance (matches in-game rendering)
+    pub bilinear_filtering: bool,
+    /// Apply post-processing blur for anti-aliasing (0.0 = none, 1.0 = full)
+    pub blur_amount: f32,
+}
+
+impl Default for RenderConfig {
+    fn default() -> Self {
+        RenderConfig {
+            bilinear_filtering: false, // Use nearest-neighbor for pixel-perfect rendering
+            blur_amount: 0.0,          // No blur by default
+        }
+    }
+}
+
+/// Render a scene to a 2D image with tinting applied
+///
+/// Accepts faces with shape information, node names for tint mapping,
+/// and a tint configuration.
+pub fn render_scene_tinted(
+    faces: &[(
+        Face,
+        glam::Mat4,
+        Option<crate::models::Shape>,
+        Option<String>,
+    )],
+    texture: &Texture,
+    camera: &Camera,
+    output_width: u32,
+    output_height: u32,
+    tint_config: &TintConfig,
+) -> Result<RgbaImage> {
+    render_scene_tinted_with_config(
+        faces,
+        texture,
+        camera,
+        output_width,
+        output_height,
+        tint_config,
+        RenderConfig::default(),
+    )
+}
+
+/// Render a scene to a 2D image with tinting and configurable filtering
+pub fn render_scene_tinted_with_config(
+    faces: &[(
+        Face,
+        glam::Mat4,
+        Option<crate::models::Shape>,
+        Option<String>,
+    )],
+    texture: &Texture,
+    camera: &Camera,
+    output_width: u32,
+    output_height: u32,
+    tint_config: &TintConfig,
+    config: RenderConfig,
+) -> Result<RgbaImage> {
+    let mut image = render_scene_internal(
+        faces,
+        texture,
+        camera,
+        output_width,
+        output_height,
+        false,
+        Some(tint_config),
+        config,
+    )?;
+
+    // Apply post-processing blur if requested
+    if config.blur_amount > 0.0 {
+        apply_blur(&mut image, config.blur_amount);
+    }
+
+    Ok(image)
 }
 
 /// Render a scene to a 2D image with optional shape for texture layout (deprecated - use render_scene with per-face shapes)
@@ -67,6 +230,44 @@ pub fn render_scene_with_shape_debug(
     output_height: u32,
     debug_mode: bool,
 ) -> Result<RgbaImage> {
+    // Convert to the new format with optional node name
+    let faces_with_names: Vec<(
+        Face,
+        glam::Mat4,
+        Option<crate::models::Shape>,
+        Option<String>,
+    )> = faces
+        .iter()
+        .map(|(face, transform, shape)| (face.clone(), *transform, shape.clone(), None))
+        .collect();
+    render_scene_internal(
+        &faces_with_names,
+        texture,
+        camera,
+        output_width,
+        output_height,
+        debug_mode,
+        None,
+        RenderConfig::default(),
+    )
+}
+
+/// Internal render function supporting both tinted and non-tinted rendering
+fn render_scene_internal(
+    faces: &[(
+        Face,
+        glam::Mat4,
+        Option<crate::models::Shape>,
+        Option<String>,
+    )],
+    texture: &Texture,
+    camera: &Camera,
+    output_width: u32,
+    output_height: u32,
+    debug_mode: bool,
+    tint_config: Option<&TintConfig>,
+    config: RenderConfig,
+) -> Result<RgbaImage> {
     let mut image = RgbaImage::new(output_width, output_height);
 
     // Project all faces to screen space
@@ -77,7 +278,7 @@ pub fn render_scene_with_shape_debug(
         std::collections::HashMap::new();
     let mut next_part_index = 0usize;
 
-    for (face, _transform, shape) in faces {
+    for (face, _transform, shape, node_name) in faces {
         // Determine part index based on shape pointer (each unique shape = different body part)
         let part_index = if let Some(ref s) = shape {
             let shape_ptr = s as *const _ as usize;
@@ -116,8 +317,9 @@ pub fn render_scene_with_shape_debug(
                 screen_vertices,
                 texture_face: face.texture_face.clone(),
                 face_data: face.clone(),
-                shape: shape.clone(), // Use shape from face tuple
+                shape: shape.clone(),
                 part_index,
+                node_name: node_name.clone(),
             });
         }
     }
@@ -139,7 +341,19 @@ pub fn render_scene_with_shape_debug(
         if debug_mode {
             render_face_to_image_debug(&mut image, render_face)?;
         } else {
-            render_face_to_image(&mut image, render_face, texture, render_face.shape.as_ref())?;
+            // Get tint gradient based on node name
+            let tint = tint_config.map(|tc| {
+                let node_name = render_face.node_name.as_deref().unwrap_or("");
+                tc.get_tint_for_node(node_name)
+            });
+            render_face_to_image_tinted(
+                &mut image,
+                render_face,
+                texture,
+                render_face.shape.as_ref(),
+                tint,
+                config,
+            )?;
         }
     }
 
@@ -239,6 +453,17 @@ fn render_face_to_image(
     texture: &Texture,
     shape: Option<&crate::models::Shape>,
 ) -> Result<()> {
+    render_face_to_image_tinted(image, render_face, texture, shape, None, RenderConfig::default())
+}
+
+fn render_face_to_image_tinted(
+    image: &mut RgbaImage,
+    render_face: &RenderFace,
+    texture: &Texture,
+    shape: Option<&crate::models::Shape>,
+    tint: Option<&TintGradient>,
+    config: RenderConfig,
+) -> Result<()> {
     if render_face.screen_vertices.len() < 3 {
         return Ok(()); // Need at least 3 vertices for a triangle
     }
@@ -266,30 +491,73 @@ fn render_face_to_image(
         angle: crate::models::UvAngle(0),
     });
 
-    // Render as triangles (quad = 2 triangles)
-    let vertices = &render_face.screen_vertices;
+    // Calculate face size in pixels based on shape dimensions and face type
+    // Face size mapping:
+    // - front/back: size.x × size.y
+    // - left/right: size.z × size.y
+    // - top/bottom: size.x × size.z
+    let (face_width, face_height) = if let Some(s) = shape {
+        let size = s.settings.size.unwrap_or(Vector3 {
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+        });
+        match render_face.texture_face.as_str() {
+            "front" | "back" => (size.x, size.y),
+            "left" | "right" => (size.z, size.y),
+            "top" | "bottom" => (size.x, size.z),
+            _ => (1.0, 1.0),
+        }
+    } else {
+        (1.0, 1.0)
+    };
 
-    if vertices.len() == 4 {
-        // Quad: render as two triangles
-        render_triangle(
+    // Render as triangles (quad = 2 triangles)
+    // Get vertex UVs from face_data
+    let vertices = &render_face.screen_vertices;
+    let face_uvs: Vec<(f32, f32)> = render_face
+        .face_data
+        .vertices
+        .iter()
+        .map(|v| v.uv)
+        .collect();
+
+    if vertices.len() == 4 && face_uvs.len() == 4 {
+        // Quad: render as two triangles (0-1-2, 0-2-3)
+        render_triangle_tinted(
             image,
             &[vertices[0], vertices[1], vertices[2]],
+            &[face_uvs[0], face_uvs[1], face_uvs[2]],
             texture,
             &uv_face,
+            face_width,
+            face_height,
+            tint,
+            config,
         )?;
-        render_triangle(
+        render_triangle_tinted(
             image,
             &[vertices[0], vertices[2], vertices[3]],
+            &[face_uvs[0], face_uvs[2], face_uvs[3]],
             texture,
             &uv_face,
+            face_width,
+            face_height,
+            tint,
+            config,
         )?;
-    } else if vertices.len() >= 3 {
+    } else if vertices.len() >= 3 && face_uvs.len() >= 3 {
         // Triangle or polygon: render first triangle
-        render_triangle(
+        render_triangle_tinted(
             image,
             &[vertices[0], vertices[1], vertices[2]],
+            &[face_uvs[0], face_uvs[1], face_uvs[2]],
             texture,
             &uv_face,
+            face_width,
+            face_height,
+            tint,
+            config,
         )?;
     }
 
@@ -299,16 +567,48 @@ fn render_face_to_image(
 fn render_triangle(
     image: &mut RgbaImage,
     vertices: &[(f32, f32, f32)],
+    uvs: &[(f32, f32)],
     texture: &Texture,
     uv_face: &crate::models::UvFace,
+    face_width: f32,
+    face_height: f32,
 ) -> Result<()> {
-    if vertices.len() != 3 {
+    render_triangle_tinted(
+        image,
+        vertices,
+        uvs,
+        texture,
+        uv_face,
+        face_width,
+        face_height,
+        None,
+        RenderConfig::default(),
+    )
+}
+
+fn render_triangle_tinted(
+    image: &mut RgbaImage,
+    vertices: &[(f32, f32, f32)],
+    uvs: &[(f32, f32)],
+    texture: &Texture,
+    uv_face: &crate::models::UvFace,
+    face_width: f32,
+    face_height: f32,
+    tint: Option<&TintGradient>,
+    config: RenderConfig,
+) -> Result<()> {
+    if vertices.len() != 3 || uvs.len() != 3 {
         return Ok(());
     }
 
     let (x0, y0, _) = vertices[0];
     let (x1, y1, _) = vertices[1];
     let (x2, y2, _) = vertices[2];
+
+    // Get UVs for each vertex
+    let (uv0_u, uv0_v) = uvs[0];
+    let (uv1_u, uv1_v) = uvs[1];
+    let (uv2_u, uv2_v) = uvs[2];
 
     // Find bounding box
     let min_x = x0.min(x1).min(x2).max(0.0) as u32;
@@ -323,15 +623,46 @@ fn render_triangle(
             let py = y as f32 + 0.5;
 
             // Barycentric coordinates
-            let (u, v, w) = barycentric_coords(px, py, x0, y0, x1, y1, x2, y2);
+            let (bary_u, bary_v, bary_w) = barycentric_coords(px, py, x0, y0, x1, y1, x2, y2);
 
-            if u >= 0.0 && v >= 0.0 && w >= 0.0 {
-                // Inside triangle
-                // Simple UV mapping (would need proper texture coordinates from shape)
-                let tex_u = u;
-                let tex_v = v;
+            if bary_u >= 0.0 && bary_v >= 0.0 && bary_w >= 0.0 {
+                // Inside triangle - interpolate UV coordinates using barycentric coords
+                // Note: barycentric_coords returns (u, v, w) where u is for vertex 2, v is for vertex 1
+                // So the weights are: vertex0 = w, vertex1 = v, vertex2 = u
+                let tex_u = bary_w * uv0_u + bary_v * uv1_u + bary_u * uv2_u;
+                let tex_v = bary_w * uv0_v + bary_v * uv1_v + bary_u * uv2_v;
 
-                let pixel = sample_face_texture(texture, uv_face, 1.0, 1.0, tex_u, tex_v);
+                // Sample texture with proper face size, optionally applying tint
+                // Use bilinear filtering if configured for smoother appearance
+                let pixel = if let Some(gradient) = tint {
+                    if config.bilinear_filtering {
+                        sample_face_texture_tinted_bilinear(
+                            texture,
+                            uv_face,
+                            face_width,
+                            face_height,
+                            tex_u,
+                            tex_v,
+                            gradient,
+                        )
+                    } else {
+                        sample_face_texture_tinted(
+                            texture,
+                            uv_face,
+                            face_width,
+                            face_height,
+                            tex_u,
+                            tex_v,
+                            gradient,
+                        )
+                    }
+                } else {
+                    if config.bilinear_filtering {
+                        sample_face_texture_bilinear(texture, uv_face, face_width, face_height, tex_u, tex_v)
+                    } else {
+                        sample_face_texture(texture, uv_face, face_width, face_height, tex_u, tex_v)
+                    }
+                };
 
                 // Apply transparency
                 if pixel[3] > 0 {
@@ -387,13 +718,75 @@ fn barycentric_coords(
     (u, v, w)
 }
 
+/// Apply a simple box blur for post-processing anti-aliasing
+/// 
+/// This creates a softer appearance that matches in-game rendering.
+/// The blur_amount controls the intensity (0.0 = no blur, 1.0 = full blur).
+fn apply_blur(image: &mut RgbaImage, blur_amount: f32) {
+    if blur_amount <= 0.0 {
+        return;
+    }
+
+    let width = image.width();
+    let height = image.height();
+    let mut blurred = image.clone();
+
+    // Simple 3x3 box blur
+    let radius = 1i32;
+    let weight = blur_amount.min(1.0);
+
+    for y in (radius as u32)..(height - radius as u32) {
+        for x in (radius as u32)..(width - radius as u32) {
+            let mut r_sum = 0u32;
+            let mut g_sum = 0u32;
+            let mut b_sum = 0u32;
+            let mut a_sum = 0u32;
+            let mut count = 0u32;
+
+            // Sample 3x3 neighborhood
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    let px = ((x as i32) + dx).max(0).min((width - 1) as i32) as u32;
+                    let py = ((y as i32) + dy).max(0).min((height - 1) as i32) as u32;
+                    let pixel = image.get_pixel(px, py);
+                    r_sum += pixel[0] as u32;
+                    g_sum += pixel[1] as u32;
+                    b_sum += pixel[2] as u32;
+                    a_sum += pixel[3] as u32;
+                    count += 1;
+                }
+            }
+
+            // Blend original with blurred
+            let original = image.get_pixel(x, y);
+            let blurred_pixel = image::Rgba([
+                (r_sum / count) as u8,
+                (g_sum / count) as u8,
+                (b_sum / count) as u8,
+                (a_sum / count) as u8,
+            ]);
+
+            let blended = image::Rgba([
+                ((original[0] as f32 * (1.0 - weight)) + (blurred_pixel[0] as f32 * weight)) as u8,
+                ((original[1] as f32 * (1.0 - weight)) + (blurred_pixel[1] as f32 * weight)) as u8,
+                ((original[2] as f32 * (1.0 - weight)) + (blurred_pixel[2] as f32 * weight)) as u8,
+                original[3], // Preserve alpha
+            ]);
+
+            blurred.put_pixel(x, y, blended);
+        }
+    }
+
+    *image = blurred;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geometry::{generate_geometry, Face};
     use crate::models::{Shape, ShapeSettings, ShapeType, TextureLayout};
     use glam::Mat4;
-    use image::RgbaImage;
+    use image::{Rgba, RgbaImage};
 
     fn create_test_shape() -> Shape {
         Shape {

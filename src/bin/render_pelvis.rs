@@ -3,6 +3,14 @@
 use hytale_skin_renderer::*;
 use std::path::Path;
 
+/// Extended face tuple that includes node name for tint mapping
+type TintedFace = (
+    geometry::Face,
+    glam::Mat4,
+    Option<models::Shape>,
+    Option<String>,
+);
+
 fn find_node_by_name<'a>(
     nodes: &'a [scene::SceneNode],
     name: &str,
@@ -18,10 +26,10 @@ fn find_node_by_name<'a>(
     None
 }
 
-fn collect_all_shapes_from_node(
+fn collect_all_shapes_from_node_tinted(
     node: &scene::SceneNode,
-    faces: &mut Vec<(geometry::Face, glam::Mat4, Option<crate::models::Shape>)>,
-    shapes: &mut Vec<crate::models::Shape>,
+    faces: &mut Vec<TintedFace>,
+    shapes: &mut Vec<models::Shape>,
     depth: usize,
 ) {
     if let Some(ref shape) = node.shape {
@@ -29,8 +37,13 @@ fn collect_all_shapes_from_node(
             let geometry = geometry::generate_geometry(shape, node.transform);
 
             for face in geometry {
-                // Pass shape information along with face for texture layout
-                faces.push((face, node.transform, Some(shape.clone())));
+                // Pass shape information along with face for texture layout and node name for tinting
+                faces.push((
+                    face,
+                    node.transform,
+                    Some(shape.clone()),
+                    Some(node.name.clone()),
+                ));
             }
             shapes.push(shape.clone());
         }
@@ -38,7 +51,31 @@ fn collect_all_shapes_from_node(
 
     // Recursively collect from children
     for child in &node.children {
-        collect_all_shapes_from_node(child, faces, shapes, depth + 1);
+        collect_all_shapes_from_node_tinted(child, faces, shapes, depth + 1);
+    }
+}
+
+fn add_single_shape_tinted(
+    node: &scene::SceneNode,
+    name: &str,
+    faces: &mut Vec<TintedFace>,
+    shapes: &mut Vec<models::Shape>,
+) {
+    if let Some(ref shape) = node.shape {
+        if shape.visible {
+            let geometry = geometry::generate_geometry(shape, node.transform);
+            let face_count = geometry.len();
+            for face in geometry {
+                faces.push((
+                    face,
+                    node.transform,
+                    Some(shape.clone()),
+                    Some(name.to_string()),
+                ));
+            }
+            shapes.push(shape.clone());
+            println!("  Added {} faces from {} shape", face_count, name);
+        }
     }
 }
 
@@ -103,60 +140,89 @@ fn main() {
         std::process::exit(1);
     }
 
-    // Collect geometry: Pelvis and Belly shapes only (not their other children), then thighs with their children
-    let mut faces = Vec::new();
+    // Load skin configuration
+    let skin_path = Path::new("skin.json");
+    let skin_config = skin::SkinConfig::from_file(skin_path).ok();
+
+    // Load tint gradients based on skin config
+    let tint_base_path = Path::new("assets/Common/TintGradients");
+    let tint_config = if let Some(ref config) = skin_config {
+        println!("Loaded skin.json, resolving tint gradients...");
+        let resolved = skin::ResolvedTints::from_skin_config(config, tint_base_path);
+
+        let skin_tint =
+            texture::TintGradient::from_file(&resolved.skin_tone).unwrap_or_else(|_| {
+                println!("  Warning: Could not load skin tone gradient, using identity");
+                texture::TintGradient::identity()
+            });
+        println!("  Loaded skin tint from: {:?}", resolved.skin_tone);
+
+        let eye_tint = resolved.eye_color.as_ref().and_then(|path| {
+            texture::TintGradient::from_file(path).ok().map(|t| {
+                println!("  Loaded eye tint from: {:?}", path);
+                t
+            })
+        });
+
+        let hair_tint = resolved.hair_color.as_ref().and_then(|path| {
+            texture::TintGradient::from_file(path).ok().map(|t| {
+                println!("  Loaded hair tint from: {:?}", path);
+                t
+            })
+        });
+
+        let underwear_tint = resolved.underwear_color.as_ref().and_then(|path| {
+            texture::TintGradient::from_file(path).ok().map(|t| {
+                println!("  Loaded underwear tint from: {:?}", path);
+                t
+            })
+        });
+
+        let mut tint_config = renderer::TintConfig {
+            skin: skin_tint,
+            eyes: eye_tint,
+            hair: hair_tint,
+            underwear: None,
+        };
+
+        // Apply brightness automatically via with_underwear method
+        if let Some(underwear) = underwear_tint {
+            tint_config = tint_config.with_underwear(underwear);
+        }
+
+        tint_config
+    } else {
+        println!("No skin.json found, using identity tint (no color change)");
+        renderer::TintConfig::default()
+    };
+
+    // Collect geometry with node names for tint mapping
+    let mut faces: Vec<TintedFace> = Vec::new();
     let mut shapes = Vec::new();
 
     // Add pelvis shape only (not recursively - we don't want Belly/Chest/Head)
     if let Some(node) = pelvis_node {
         println!("Found Pelvis node: {}", node.id);
-        if let Some(ref shape) = node.shape {
-            if shape.visible {
-                let geometry = geometry::generate_geometry(shape, node.transform);
-                for face in geometry {
-                    faces.push((face, node.transform, Some(shape.clone())));
-                }
-                shapes.push(shape.clone());
-                println!("  Added {} faces from Pelvis shape", 6); // Box has 6 faces
-            }
-        }
+        add_single_shape_tinted(node, "Pelvis", &mut faces, &mut shapes);
     }
 
     // Add belly shape only (not recursively - we don't want Chest/Head)
     if let Some(node) = belly_node {
         println!("Found Belly node: {}", node.id);
-        if let Some(ref shape) = node.shape {
-            if shape.visible {
-                let geometry = geometry::generate_geometry(shape, node.transform);
-                for face in geometry {
-                    faces.push((face, node.transform, Some(shape.clone())));
-                }
-                shapes.push(shape.clone());
-                println!("  Added {} faces from Belly shape", 6); // Box has 6 faces
-            }
-        }
+        add_single_shape_tinted(node, "Belly", &mut faces, &mut shapes);
     }
 
     // Add chest shape only (not recursively - we don't want Head/Arms yet)
     if let Some(node) = chest_node {
         println!("Found Chest node: {}", node.id);
-        if let Some(ref shape) = node.shape {
-            if shape.visible {
-                let geometry = geometry::generate_geometry(shape, node.transform);
-                for face in geometry {
-                    faces.push((face, node.transform, Some(shape.clone())));
-                }
-                shapes.push(shape.clone());
-                println!("  Added {} faces from Chest shape", 6); // Box has 6 faces
-            }
-        }
+        add_single_shape_tinted(node, "Chest", &mut faces, &mut shapes);
     }
 
     // Add R-Thigh and all its children (R-Calf, R-Foot)
     if let Some(node) = r_thigh_node {
         println!("Found R-Thigh node: {}", node.id);
         let before_count = faces.len();
-        collect_all_shapes_from_node(node, &mut faces, &mut shapes, 0);
+        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
         println!(
             "  Collected {} faces from R-Thigh and children",
             faces.len() - before_count
@@ -167,7 +233,7 @@ fn main() {
     if let Some(node) = l_thigh_node {
         println!("Found L-Thigh node: {}", node.id);
         let before_count = faces.len();
-        collect_all_shapes_from_node(node, &mut faces, &mut shapes, 0);
+        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
         println!(
             "  Collected {} faces from L-Thigh and children",
             faces.len() - before_count
@@ -178,7 +244,7 @@ fn main() {
     if let Some(node) = r_arm_node {
         println!("Found R-Arm node: {}", node.id);
         let before_count = faces.len();
-        collect_all_shapes_from_node(node, &mut faces, &mut shapes, 0);
+        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
         println!(
             "  Collected {} faces from R-Arm and children",
             faces.len() - before_count
@@ -189,7 +255,7 @@ fn main() {
     if let Some(node) = l_arm_node {
         println!("Found L-Arm node: {}", node.id);
         let before_count = faces.len();
-        collect_all_shapes_from_node(node, &mut faces, &mut shapes, 0);
+        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
         println!(
             "  Collected {} faces from L-Arm and children",
             faces.len() - before_count
@@ -199,31 +265,13 @@ fn main() {
     // Add Head shape only (not recursively - we'll add specific face parts separately)
     if let Some(node) = head_node {
         println!("Found Head node: {}", node.id);
-        if let Some(ref shape) = node.shape {
-            if shape.visible {
-                let geometry = geometry::generate_geometry(shape, node.transform);
-                for face in geometry {
-                    faces.push((face, node.transform, Some(shape.clone())));
-                }
-                shapes.push(shape.clone());
-                println!("  Added {} faces from Head shape", 6);
-            }
-        }
+        add_single_shape_tinted(node, "Head", &mut faces, &mut shapes);
     }
 
     // Add Neck shape only
     if let Some(node) = neck_node {
         println!("Found Neck node: {}", node.id);
-        if let Some(ref shape) = node.shape {
-            if shape.visible {
-                let geometry = geometry::generate_geometry(shape, node.transform);
-                for face in geometry {
-                    faces.push((face, node.transform, Some(shape.clone())));
-                }
-                shapes.push(shape.clone());
-                println!("  Added {} faces from Neck shape", 6);
-            }
-        }
+        add_single_shape_tinted(node, "Neck", &mut faces, &mut shapes);
     }
 
     // Add Eyelids (quads - 1 face each)
@@ -235,17 +283,7 @@ fn main() {
     ] {
         if let Some(node) = node_opt {
             println!("Found {} node: {}", name, node.id);
-            if let Some(ref shape) = node.shape {
-                if shape.visible {
-                    let geometry = geometry::generate_geometry(shape, node.transform);
-                    let face_count = geometry.len();
-                    for face in geometry {
-                        faces.push((face, node.transform, Some(shape.clone())));
-                    }
-                    shapes.push(shape.clone());
-                    println!("  Added {} faces from {} shape", face_count, name);
-                }
-            }
+            add_single_shape_tinted(node, name, &mut faces, &mut shapes);
         }
     }
 
@@ -272,13 +310,10 @@ fn main() {
         160.0,                             // Larger ortho size to fit full body with head
     );
 
-    // Render with debug colors to visualize face directions
-    println!("Rendering belly, pelvis and legs with debug colors (512x512)...");
-    println!(
-        "  Color scheme: Front=Red, Back=Green, Left=Blue, Right=Yellow, Top=Cyan, Bottom=Magenta"
-    );
+    // Render with textures and tinting
+    println!("Rendering body with tinted textures (512x512)...");
     let image =
-        match renderer::render_scene_with_shape_debug(&faces, &texture, &camera, 512, 512, true) {
+        match renderer::render_scene_tinted(&faces, &texture, &camera, 512, 512, &tint_config) {
             Ok(img) => img,
             Err(e) => {
                 eprintln!("Error rendering scene: {}", e);

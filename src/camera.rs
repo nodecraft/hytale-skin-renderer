@@ -1,6 +1,5 @@
 //! Camera and projection system for 3D to 2D rendering
 
-use crate::math::transform_point;
 use crate::models::Vector3;
 use glam::{Mat4, Vec3};
 

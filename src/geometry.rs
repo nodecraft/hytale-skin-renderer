@@ -4,11 +4,12 @@ use crate::models::{QuadNormal, Shape, ShapeType, Vector3};
 use glam::{Mat4, Vec3};
 // Geometry generation doesn't need these imports directly
 
-/// A vertex with position and normal
+/// A vertex with position, normal, and UV coordinates
 #[derive(Debug, Clone, Copy)]
 pub struct Vertex {
     pub position: Vec3,
     pub normal: Vec3,
+    pub uv: (f32, f32), // UV coordinates in 0-1 range for the face
 }
 
 /// A face with vertices and texture coordinates
@@ -141,6 +142,7 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
                     .map(|v| Vertex {
                         position: v.position,
                         normal: reversed_normal,
+                        uv: v.uv, // Preserve UV coordinates
                     })
                     .collect(),
                 texture_face: face.texture_face.clone(),
@@ -280,10 +282,29 @@ fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
     faces
 }
 
+/// Standard UV coordinates for a quad face (counter-clockwise from bottom-left)
+const QUAD_UVS: [(f32, f32); 4] = [
+    (0.0, 1.0), // Bottom-left (V=1 because texture Y is typically inverted)
+    (1.0, 1.0), // Bottom-right
+    (1.0, 0.0), // Top-right
+    (0.0, 0.0), // Top-left
+];
+
 fn create_face(positions: &[Vec3], normal: Vec3, texture_face: &str, transform: Mat4) -> Face {
+    create_face_with_uvs(positions, &QUAD_UVS, normal, texture_face, transform)
+}
+
+fn create_face_with_uvs(
+    positions: &[Vec3],
+    uvs: &[(f32, f32)],
+    normal: Vec3,
+    texture_face: &str,
+    transform: Mat4,
+) -> Face {
     let vertices: Vec<Vertex> = positions
         .iter()
-        .map(|&pos| {
+        .zip(uvs.iter())
+        .map(|(&pos, &uv)| {
             // Transform position
             let transformed_pos = transform.transform_point3(pos);
             // Transform normal (only rotation, no translation)
@@ -291,6 +312,7 @@ fn create_face(positions: &[Vec3], normal: Vec3, texture_face: &str, transform: 
             Vertex {
                 position: transformed_pos,
                 normal: transformed_normal,
+                uv,
             }
         })
         .collect();

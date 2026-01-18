@@ -49,7 +49,7 @@ struct Args {
     size: u32,
 
     /// Use debug colors instead of textures
-    #[arg(long, default_value_t = true)]
+    #[arg(long)]
     debug_colors: bool,
 
     /// Path to texture file (optional, uses default if not specified)
