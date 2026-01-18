@@ -183,6 +183,7 @@ fn main() {
             eyes: eye_tint,
             hair: hair_tint,
             underwear: None,
+            luminance_threshold: 60.0,
         };
 
         // Apply brightness automatically via with_underwear method

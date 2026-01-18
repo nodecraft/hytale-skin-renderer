@@ -5,7 +5,7 @@ use crate::error::Result;
 use crate::geometry::Face;
 use crate::models::Vector3;
 use crate::texture::{
-    sample_face_texture, sample_face_texture_bilinear, sample_face_texture_tinted,
+    apply_tint, sample_face_texture, sample_face_texture_bilinear, sample_face_texture_tinted,
     sample_face_texture_tinted_bilinear, Texture, TintGradient,
 };
 use image::RgbaImage;
@@ -34,6 +34,10 @@ pub struct TintConfig {
     pub hair: Option<TintGradient>,
     /// Tint for underwear (pelvis area) - brightness is automatically applied
     pub underwear: Option<TintGradient>,
+    /// Luminance threshold for dual-tinting (e.g., pelvis underwear vs skin)
+    /// Pixels with luminance < threshold use darker tint, >= threshold use lighter tint
+    /// Default: 60.0 (separates dark underwear from skin)
+    pub luminance_threshold: f32,
 }
 
 impl Default for TintConfig {
@@ -43,6 +47,7 @@ impl Default for TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
+            luminance_threshold: 60.0,
         }
     }
 }
@@ -55,6 +60,7 @@ impl TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
+            luminance_threshold: 60.0,
         }
     }
 
@@ -67,6 +73,15 @@ impl TintConfig {
         // Use brightness adjustment (2.5) for color matching
         // Precision improvements in gradient lookup ensure clean, defined lines
         self.underwear = Some(underwear.with_brightness(2.5));
+        self
+    }
+
+    /// Set luminance threshold for dual-tinting
+    ///
+    /// Used for parts like pelvis that need different tints for dark vs light regions.
+    /// Pixels with luminance < threshold use one tint, >= threshold use another.
+    pub fn with_luminance_threshold(mut self, threshold: f32) -> Self {
+        self.luminance_threshold = threshold;
         self
     }
 
@@ -340,11 +355,6 @@ fn render_scene_internal(
         if debug_mode {
             render_face_to_image_debug(&mut image, &mut depth_buffer, output_width, render_face)?;
         } else {
-            // Get tint gradient based on node name
-            let tint = tint_config.map(|tc| {
-                let node_name = render_face.node_name.as_deref().unwrap_or("");
-                tc.get_tint_for_node(node_name)
-            });
             render_face_to_image_tinted(
                 &mut image,
                 &mut depth_buffer,
@@ -352,7 +362,7 @@ fn render_scene_internal(
                 render_face,
                 texture,
                 render_face.shape.as_ref(),
-                tint,
+                tint_config,
                 config,
             )?;
         }
@@ -508,7 +518,7 @@ fn render_face_to_image_tinted(
     render_face: &RenderFace,
     texture: &Texture,
     shape: Option<&crate::models::Shape>,
-    tint: Option<&TintGradient>,
+    tint_config: Option<&TintConfig>,
     config: RenderConfig,
 ) -> Result<()> {
     if render_face.screen_vertices.len() < 3 {
@@ -581,7 +591,8 @@ fn render_face_to_image_tinted(
             &uv_face,
             face_width,
             face_height,
-            tint,
+            render_face.node_name.as_deref(),
+            tint_config,
             config,
         )?;
         render_triangle_tinted(
@@ -594,7 +605,8 @@ fn render_face_to_image_tinted(
             &uv_face,
             face_width,
             face_height,
-            tint,
+            render_face.node_name.as_deref(),
+            tint_config,
             config,
         )?;
     } else if vertices.len() >= 3 && face_uvs.len() >= 3 {
@@ -609,7 +621,8 @@ fn render_face_to_image_tinted(
             &uv_face,
             face_width,
             face_height,
-            tint,
+            render_face.node_name.as_deref(),
+            tint_config,
             config,
         )?;
     }
@@ -639,6 +652,7 @@ fn render_triangle(
         face_width,
         face_height,
         None,
+        None,
         RenderConfig::default(),
     )
 }
@@ -653,7 +667,8 @@ fn render_triangle_tinted(
     uv_face: &crate::models::UvFace,
     face_width: f32,
     face_height: f32,
-    tint: Option<&TintGradient>,
+    node_name: Option<&str>,
+    tint_config: Option<&TintConfig>,
     config: RenderConfig,
 ) -> Result<()> {
     if vertices.len() != 3 || uvs.len() != 3 {
@@ -699,29 +714,102 @@ fn render_triangle_tinted(
 
                     // Sample texture with proper face size, optionally applying tint
                     // Use bilinear filtering if configured for smoother appearance
-                    let pixel = if let Some(gradient) = tint {
-                        if config.bilinear_filtering {
-                            sample_face_texture_tinted_bilinear(
-                                texture,
-                                uv_face,
-                                face_width,
-                                face_height,
-                                tex_u,
-                                tex_v,
-                                gradient,
-                            )
+                    let pixel = if let Some(tc) = tint_config {
+                        // Check if we have a node name to determine tint
+                        if let Some(name) = node_name {
+                            if name == "Pelvis" && tc.luminance_threshold > 0.0 {
+                                // Pelvis uses dual-tinting: select tint based on pixel luminance
+
+                                // Sample first to get luminance, then decide which tint to use
+                                let raw_pixel = if config.bilinear_filtering {
+                                    sample_face_texture_bilinear(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                } else {
+                                    sample_face_texture(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                };
+
+                                // Use red channel as luminance (greyscale textures have R=G=B)
+                                let luminance = raw_pixel[0];
+
+                                // Select appropriate tint based on luminance threshold
+                                // Note: luminance_threshold defaults to 60.0.
+                                // Pixels < 60 are dark (underwear), >= 60 are light (skin)
+                                let selected_tint = if (luminance as f32) < tc.luminance_threshold {
+                                    // Dark pixels (underwear area) -> use underwear tint
+                                    tc.underwear.as_ref()
+                                } else {
+                                    // Light pixels (skin area) -> use skin tint
+                                    Some(&tc.skin)
+                                };
+
+                                // Apply selected tint to the already-sampled pixel
+                                if let Some(selected_gradient) = selected_tint {
+                                    apply_tint(raw_pixel, selected_gradient)
+                                } else {
+                                    raw_pixel
+                                }
+                            } else {
+                                // Standard single tint for other nodes (or Pelvis if threshold is 0)
+                                let gradient = tc.get_tint_for_node(name);
+                                if config.bilinear_filtering {
+                                    sample_face_texture_tinted_bilinear(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                        gradient,
+                                    )
+                                } else {
+                                    sample_face_texture_tinted(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                        gradient,
+                                    )
+                                }
+                            }
                         } else {
-                            sample_face_texture_tinted(
-                                texture,
-                                uv_face,
-                                face_width,
-                                face_height,
-                                tex_u,
-                                tex_v,
-                                gradient,
-                            )
+                            // Tint config exists but no node name -> standard sampling
+                            if config.bilinear_filtering {
+                                sample_face_texture_bilinear(
+                                    texture,
+                                    uv_face,
+                                    face_width,
+                                    face_height,
+                                    tex_u,
+                                    tex_v,
+                                )
+                            } else {
+                                sample_face_texture(
+                                    texture,
+                                    uv_face,
+                                    face_width,
+                                    face_height,
+                                    tex_u,
+                                    tex_v,
+                                )
+                            }
                         }
                     } else {
+                        // No tint config -> standard sampling
                         if config.bilinear_filtering {
                             sample_face_texture_bilinear(
                                 texture,
