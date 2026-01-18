@@ -47,7 +47,7 @@ impl Default for TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
-            luminance_threshold: 60.0,
+            luminance_threshold: 100.0,
         }
     }
 }
@@ -60,7 +60,7 @@ impl TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
-            luminance_threshold: 60.0,
+            luminance_threshold: 100.0,
         }
     }
 
