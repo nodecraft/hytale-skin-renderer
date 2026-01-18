@@ -1,7 +1,8 @@
-//! PNG export functionality
+//! Image export functionality (PNG and GIF)
 
 use crate::error::{Error, Result};
-use image::{ImageFormat, RgbaImage};
+use image::{codecs::gif::GifEncoder, Frame, ImageFormat, RgbaImage};
+use std::fs::File;
 use std::path::Path;
 
 /// Export an RGBA image to a PNG file
@@ -24,6 +25,45 @@ pub fn export_png_bytes(image: &RgbaImage) -> Result<Vec<u8>> {
 /// Create an RGBA image buffer of the specified size
 pub fn create_image_buffer(width: u32, height: u32) -> RgbaImage {
     RgbaImage::new(width, height)
+}
+
+/// Export a sequence of RGBA images as an animated GIF
+///
+/// # Arguments
+/// * `frames` - Slice of RGBA images to include in the animation
+/// * `path` - Output path for the GIF file
+/// * `frame_delay_ms` - Delay between frames in milliseconds (e.g., 33 for ~30fps, 16 for ~60fps)
+///
+/// # Returns
+/// Result indicating success or failure
+pub fn export_gif(frames: &[RgbaImage], path: &Path, frame_delay_ms: u16) -> Result<()> {
+    if frames.is_empty() {
+        return Err(Error::Parse("No frames provided for GIF".to_string()));
+    }
+
+    let file = File::create(path).map_err(|e| Error::Io(e))?;
+    let mut encoder = GifEncoder::new(file);
+
+    // Set repeat to infinite loop
+    encoder
+        .set_repeat(image::codecs::gif::Repeat::Infinite)
+        .map_err(|e| Error::Image(e))?;
+
+    // Convert frame delay from ms to centiseconds (GIF uses 10ms units)
+    let delay_centisecs = (frame_delay_ms / 10).max(1) as u32;
+
+    for frame_image in frames {
+        // Create a frame with the specified delay
+        let frame = Frame::from_parts(
+            frame_image.clone(),
+            0,
+            0,
+            image::Delay::from_numer_denom_ms(delay_centisecs * 10, 1),
+        );
+        encoder.encode_frame(frame).map_err(|e| Error::Image(e))?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

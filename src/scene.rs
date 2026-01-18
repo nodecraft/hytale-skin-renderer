@@ -298,33 +298,6 @@ fn build_scene_node(
     config: Option<&JointSpacingConfig>,
     pose: Option<&AnimationPose>,
 ) -> Result<SceneNode> {
-    // #region agent log
-    use std::fs::OpenOptions;
-    use std::io::Write;
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(".cursor/debug.log")
-    {
-        let parent_pos = parent_transform.w_axis.truncate();
-        let _ = writeln!(
-            file,
-            r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"E","location":"scene.rs:build_scene_node","message":"Building node","data":{{"nodeName":"{}","nodePos":"[{:.2},{:.2},{:.2}]","parentTransformPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-            node.name,
-            node.position.x,
-            node.position.y,
-            node.position.z,
-            parent_pos.x,
-            parent_pos.y,
-            parent_pos.z,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis()
-        );
-    }
-    // #endregion
-
     // Get pose deltas for this node if available
     let (position_delta, orientation_delta) = if let Some(p) = pose {
         if let Some(node_pose) = p.get(&node.name) {
@@ -380,28 +353,6 @@ fn build_scene_node(
         }
     }
 
-    // #region agent log
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(".cursor/debug.log")
-    {
-        let world_pos = world_transform.w_axis.truncate();
-        let _ = writeln!(
-            file,
-            r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"E","location":"scene.rs:build_scene_node","message":"World transform calculated","data":{{"nodeName":"{}","worldPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-            node.name,
-            world_pos.x,
-            world_pos.y,
-            world_pos.z,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis()
-        );
-    }
-    // #endregion
-
     // Process shape if present
     let shape = if let Some(ref s) = node.shape {
         // Apply shape offset to transform
@@ -430,56 +381,7 @@ fn build_scene_node(
     // Recursively build children
     let mut children = Vec::new();
     for child in &node.children {
-        // #region agent log
-        use std::fs::OpenOptions;
-        use std::io::Write;
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(".cursor/debug.log")
-        {
-            let child_parent_pos = child_parent_transform.w_axis.truncate();
-            let _ = writeln!(
-                file,
-                r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"scene.rs:build_scene_node","message":"Building child node","data":{{"parentName":"{}","childName":"{}","parentShapeCenter":"[{:.2},{:.2},{:.2}]","childLocalPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-                node.name,
-                child.name,
-                child_parent_pos.x,
-                child_parent_pos.y,
-                child_parent_pos.z,
-                child.position.x,
-                child.position.y,
-                child.position.z,
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis()
-            );
-        }
-        // #endregion
-
         let child_node = build_scene_node(child, child_parent_transform, Some(node), config, pose)?;
-
-        // #region agent log
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(".cursor/debug.log")
-        {
-            let _ = writeln!(
-                file,
-                r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"scene.rs:build_scene_node","message":"Child node built","data":{{"childName":"{}","childFinalTransform":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-                child_node.name,
-                child_node.transform.w_axis.truncate().x,
-                child_node.transform.w_axis.truncate().y,
-                child_node.transform.w_axis.truncate().z,
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis()
-            );
-        }
-        // #endregion
 
         children.push(child_node);
     }

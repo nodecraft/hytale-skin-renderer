@@ -24,136 +24,9 @@ fn collect_all_shapes_from_node(
     shapes: &mut Vec<crate::models::Shape>,
     depth: usize,
 ) {
-    // #region agent log
-    use std::fs::OpenOptions;
-    use std::io::Write;
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(".cursor/debug.log")
-    {
-        let _ = writeln!(
-            file,
-            r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"render_pelvis.rs:collect_all_shapes_from_node","message":"Collecting node","data":{{"nodeName":"{}","nodeId":"{}","depth":{},"hasShape":{},"childrenCount":{},"transformTranslation":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-            node.name,
-            node.id,
-            depth,
-            node.shape.is_some(),
-            node.children.len(),
-            node.transform.w_axis.x,
-            node.transform.w_axis.y,
-            node.transform.w_axis.z,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis()
-        );
-    }
-    // #endregion
-
     if let Some(ref shape) = node.shape {
         if shape.visible {
-            // #region agent log
-            if let Ok(mut file) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(".cursor/debug.log")
-            {
-                let size = shape.settings.size.unwrap_or(crate::models::Vector3 {
-                    x: 0.0,
-                    y: 0.0,
-                    z: 0.0,
-                });
-                let _ = writeln!(
-                    file,
-                    r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"C","location":"render_pelvis.rs:collect_all_shapes_from_node","message":"Generating geometry","data":{{"nodeName":"{}","shapeSize":"[{:.2},{:.2},{:.2}]","shapeOffset":"[{:.2},{:.2},{:.2}]","shapeStretch":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-                    node.name,
-                    size.x,
-                    size.y,
-                    size.z,
-                    shape.offset.x,
-                    shape.offset.y,
-                    shape.offset.z,
-                    shape.stretch.x,
-                    shape.stretch.y,
-                    shape.stretch.z,
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_millis()
-                );
-            }
-            // #endregion
-
-            // #region agent log
-            if let Ok(mut file) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(".cursor/debug.log")
-            {
-                let transform_pos = node.transform.w_axis.truncate();
-                let _ = writeln!(
-                    file,
-                    r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"F","location":"render_pelvis.rs:collect_all_shapes_from_node","message":"Generating geometry with transform","data":{{"nodeName":"{}","transformPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-                    node.name,
-                    transform_pos.x,
-                    transform_pos.y,
-                    transform_pos.z,
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_millis()
-                );
-            }
-            // #endregion
-
             let geometry = geometry::generate_geometry(shape, node.transform);
-
-            // #region agent log
-            if let Ok(mut file) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(".cursor/debug.log")
-            {
-                let mut first_vertex_pos = String::new();
-                let mut center_estimate = String::new();
-                if let Some(face) = geometry.first() {
-                    if let Some(vertex) = face.vertices.first() {
-                        first_vertex_pos = format!(
-                            "[{:.2},{:.2},{:.2}]",
-                            vertex.position.x, vertex.position.y, vertex.position.z
-                        );
-                    }
-                    // Calculate approximate center from all vertices in first face
-                    let mut sum = glam::Vec3::ZERO;
-                    let mut count = 0;
-                    for vertex in &face.vertices {
-                        sum += vertex.position;
-                        count += 1;
-                    }
-                    if count > 0 {
-                        let center = sum / count as f32;
-                        center_estimate =
-                            format!("[{:.2},{:.2},{:.2}]", center.x, center.y, center.z);
-                    }
-                }
-                let _ = writeln!(
-                    file,
-                    r#"{{"sessionId":"debug-session","runId":"run2","hypothesisId":"G","location":"render_pelvis.rs:collect_all_shapes_from_node","message":"Geometry generated with center","data":{{"nodeName":"{}","faceCount":{},"firstVertexPos":"{}","centerEstimate":"{}","nodeTransformPos":"[{:.2},{:.2},{:.2}]"}},"timestamp":{}}}"#,
-                    node.name,
-                    geometry.len(),
-                    first_vertex_pos,
-                    center_estimate,
-                    node.transform.w_axis.truncate().x,
-                    node.transform.w_axis.truncate().y,
-                    node.transform.w_axis.truncate().z,
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_millis()
-                );
-            }
-            // #endregion
 
             for face in geometry {
                 // Pass shape information along with face for texture layout
@@ -209,12 +82,21 @@ fn main() {
         }
     };
 
-    // Find Pelvis, Belly, and thigh nodes
-    println!("Searching for Pelvis, Belly, and thigh nodes...");
+    // Find body part nodes
+    println!("Searching for body part nodes...");
     let pelvis_node = find_node_by_name(&scene.nodes, "Pelvis");
     let belly_node = find_node_by_name(&scene.nodes, "Belly");
+    let chest_node = find_node_by_name(&scene.nodes, "Chest");
     let r_thigh_node = find_node_by_name(&scene.nodes, "R-Thigh");
     let l_thigh_node = find_node_by_name(&scene.nodes, "L-Thigh");
+    let r_arm_node = find_node_by_name(&scene.nodes, "R-Arm");
+    let l_arm_node = find_node_by_name(&scene.nodes, "L-Arm");
+    let head_node = find_node_by_name(&scene.nodes, "Head");
+    let neck_node = find_node_by_name(&scene.nodes, "Neck");
+    let l_eyelid_node = find_node_by_name(&scene.nodes, "L-Eyelid");
+    let r_eyelid_node = find_node_by_name(&scene.nodes, "R-Eyelid");
+    let l_eyelid_bot_node = find_node_by_name(&scene.nodes, "L-Eyelid-Bot");
+    let r_eyelid_bot_node = find_node_by_name(&scene.nodes, "R-Eyelid-Bot");
 
     if pelvis_node.is_none() {
         eprintln!("Pelvis node not found!");
@@ -255,6 +137,21 @@ fn main() {
         }
     }
 
+    // Add chest shape only (not recursively - we don't want Head/Arms yet)
+    if let Some(node) = chest_node {
+        println!("Found Chest node: {}", node.id);
+        if let Some(ref shape) = node.shape {
+            if shape.visible {
+                let geometry = geometry::generate_geometry(shape, node.transform);
+                for face in geometry {
+                    faces.push((face, node.transform, Some(shape.clone())));
+                }
+                shapes.push(shape.clone());
+                println!("  Added {} faces from Chest shape", 6); // Box has 6 faces
+            }
+        }
+    }
+
     // Add R-Thigh and all its children (R-Calf, R-Foot)
     if let Some(node) = r_thigh_node {
         println!("Found R-Thigh node: {}", node.id);
@@ -277,6 +174,81 @@ fn main() {
         );
     }
 
+    // Add R-Arm and all its children (R-Forearm, R-Hand)
+    if let Some(node) = r_arm_node {
+        println!("Found R-Arm node: {}", node.id);
+        let before_count = faces.len();
+        collect_all_shapes_from_node(node, &mut faces, &mut shapes, 0);
+        println!(
+            "  Collected {} faces from R-Arm and children",
+            faces.len() - before_count
+        );
+    }
+
+    // Add L-Arm and all its children (L-Forearm, L-Hand)
+    if let Some(node) = l_arm_node {
+        println!("Found L-Arm node: {}", node.id);
+        let before_count = faces.len();
+        collect_all_shapes_from_node(node, &mut faces, &mut shapes, 0);
+        println!(
+            "  Collected {} faces from L-Arm and children",
+            faces.len() - before_count
+        );
+    }
+
+    // Add Head shape only (not recursively - we'll add specific face parts separately)
+    if let Some(node) = head_node {
+        println!("Found Head node: {}", node.id);
+        if let Some(ref shape) = node.shape {
+            if shape.visible {
+                let geometry = geometry::generate_geometry(shape, node.transform);
+                for face in geometry {
+                    faces.push((face, node.transform, Some(shape.clone())));
+                }
+                shapes.push(shape.clone());
+                println!("  Added {} faces from Head shape", 6);
+            }
+        }
+    }
+
+    // Add Neck shape only
+    if let Some(node) = neck_node {
+        println!("Found Neck node: {}", node.id);
+        if let Some(ref shape) = node.shape {
+            if shape.visible {
+                let geometry = geometry::generate_geometry(shape, node.transform);
+                for face in geometry {
+                    faces.push((face, node.transform, Some(shape.clone())));
+                }
+                shapes.push(shape.clone());
+                println!("  Added {} faces from Neck shape", 6);
+            }
+        }
+    }
+
+    // Add Eyelids (quads - 1 face each)
+    for (name, node_opt) in [
+        ("L-Eyelid", l_eyelid_node),
+        ("R-Eyelid", r_eyelid_node),
+        ("L-Eyelid-Bot", l_eyelid_bot_node),
+        ("R-Eyelid-Bot", r_eyelid_bot_node),
+    ] {
+        if let Some(node) = node_opt {
+            println!("Found {} node: {}", name, node.id);
+            if let Some(ref shape) = node.shape {
+                if shape.visible {
+                    let geometry = geometry::generate_geometry(shape, node.transform);
+                    let face_count = geometry.len();
+                    for face in geometry {
+                        faces.push((face, node.transform, Some(shape.clone())));
+                    }
+                    shapes.push(shape.clone());
+                    println!("  Added {} faces from {} shape", face_count, name);
+                }
+            }
+        }
+    }
+
     println!("Total faces collected: {}", faces.len());
 
     // Try to load texture, or use default
@@ -293,11 +265,11 @@ fn main() {
         texture::Texture::from_image(image::DynamicImage::ImageRgba8(texture_image))
     };
 
-    // Create camera to show belly, pelvis and entire legs
+    // Create camera to show full body (centered for head to feet)
     let camera = camera::Camera::new(
-        glam::Vec3::new(60.0, 30.0, 60.0), // Position to see full body parts
-        glam::Vec3::new(0.0, 30.0, 0.0), // Look at higher point to center on belly + pelvis + legs
-        130.0,                           // Larger ortho size to fit everything in frame
+        glam::Vec3::new(80.0, 50.0, 80.0), // Position further back and higher
+        glam::Vec3::new(0.0, 50.0, 0.0),   // Look at body center (roughly mid-chest height)
+        160.0,                             // Larger ortho size to fit full body with head
     );
 
     // Render with debug colors to visualize face directions

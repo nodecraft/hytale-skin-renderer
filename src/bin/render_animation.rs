@@ -1,0 +1,294 @@
+//! CLI tool for rendering animations to GIF
+//!
+//! Usage:
+//!   render-animation --model <MODEL> --animation <ANIM> [OPTIONS]
+//!
+//! Examples:
+//!   render-animation -m Player.blockymodel -a Idle.blockyanim -c 2 -o idle.gif
+//!   render-animation --model Player.blockymodel --animation Walk.blockyanim --cycles 3 --fps 30
+
+use clap::Parser;
+use hytale_skin_renderer::*;
+use std::path::Path;
+
+/// CLI tool for rendering Hytale animations to GIF
+#[derive(Parser, Debug)]
+#[command(name = "render-animation")]
+#[command(about = "Render Hytale animations to animated GIF", long_about = None)]
+struct Args {
+    /// Path to the blockymodel file
+    #[arg(
+        short,
+        long,
+        default_value = "assets/Common/Characters/Player.blockymodel"
+    )]
+    model: String,
+
+    /// Path to the blockyanim animation file
+    #[arg(
+        short,
+        long,
+        default_value = "assets/Common/Characters/Animations/Default/Idle.blockyanim"
+    )]
+    animation: String,
+
+    /// Number of animation cycles to render
+    #[arg(short, long, default_value_t = 1)]
+    cycles: u32,
+
+    /// Output GIF file path
+    #[arg(short, long, default_value = "animation.gif")]
+    output: String,
+
+    /// Target FPS for the output GIF (will skip frames to achieve this)
+    #[arg(long, default_value_t = 30)]
+    fps: u32,
+
+    /// Output image size (width and height)
+    #[arg(short, long, default_value_t = 512)]
+    size: u32,
+
+    /// Use debug colors instead of textures
+    #[arg(long, default_value_t = true)]
+    debug_colors: bool,
+
+    /// Path to texture file (optional, uses default if not specified)
+    #[arg(short, long)]
+    texture: Option<String>,
+}
+
+fn find_node_by_name<'a>(
+    nodes: &'a [scene::SceneNode],
+    name: &str,
+) -> Option<&'a scene::SceneNode> {
+    for node in nodes {
+        if node.name == name {
+            return Some(node);
+        }
+        if let Some(found) = find_node_by_name(&node.children, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn collect_all_shapes_from_node(
+    node: &scene::SceneNode,
+    faces: &mut Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)>,
+    shapes: &mut Vec<models::Shape>,
+) {
+    if let Some(ref shape) = node.shape {
+        if shape.visible {
+            let geom = geometry::generate_geometry(shape, node.transform);
+            for face in geom {
+                faces.push((face, node.transform, Some(shape.clone())));
+            }
+            shapes.push(shape.clone());
+        }
+    }
+
+    for child in &node.children {
+        collect_all_shapes_from_node(child, faces, shapes);
+    }
+}
+
+fn collect_body_parts(
+    scene: &scene::SceneGraph,
+) -> Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)> {
+    let mut faces = Vec::new();
+    let mut shapes = Vec::new();
+
+    let add_single_shape =
+        |node: &scene::SceneNode,
+         faces: &mut Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)>,
+         shapes: &mut Vec<models::Shape>| {
+            if let Some(ref shape) = node.shape {
+                if shape.visible {
+                    let geom = geometry::generate_geometry(shape, node.transform);
+                    for face in geom {
+                        faces.push((face, node.transform, Some(shape.clone())));
+                    }
+                    shapes.push(shape.clone());
+                }
+            }
+        };
+
+    // Torso parts
+    for name in ["Pelvis", "Belly", "Chest"] {
+        if let Some(node) = find_node_by_name(&scene.nodes, name) {
+            add_single_shape(node, &mut faces, &mut shapes);
+        }
+    }
+
+    // Limbs (recursive)
+    for name in ["R-Thigh", "L-Thigh", "R-Arm", "L-Arm"] {
+        if let Some(node) = find_node_by_name(&scene.nodes, name) {
+            collect_all_shapes_from_node(node, &mut faces, &mut shapes);
+        }
+    }
+
+    // Head parts
+    for name in ["Head", "Neck"] {
+        if let Some(node) = find_node_by_name(&scene.nodes, name) {
+            add_single_shape(node, &mut faces, &mut shapes);
+        }
+    }
+
+    // Eyelids
+    for name in ["L-Eyelid", "R-Eyelid", "L-Eyelid-Bot", "R-Eyelid-Bot"] {
+        if let Some(node) = find_node_by_name(&scene.nodes, name) {
+            add_single_shape(node, &mut faces, &mut shapes);
+        }
+    }
+
+    faces
+}
+
+fn main() {
+    let args = Args::parse();
+
+    println!("=== Hytale Animation Renderer ===");
+    println!();
+
+    // Load model
+    println!("Loading model: {}", args.model);
+    let model = match models::parse_blockymodel_from_file(Path::new(&args.model)) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("Error loading model: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    // Load animation
+    println!("Loading animation: {}", args.animation);
+    let anim = match models::parse_blockyanim_from_file(Path::new(&args.animation)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("Error loading animation: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    // Load texture
+    let texture = if let Some(tex_path) = &args.texture {
+        match texture::Texture::from_file(Path::new(tex_path)) {
+            Ok(tex) => {
+                println!("Loaded texture: {}", tex_path);
+                tex
+            }
+            Err(e) => {
+                eprintln!("Error loading texture: {}", e);
+                std::process::exit(1);
+            }
+        }
+    } else {
+        // Try default texture
+        if let Ok(tex) = texture::Texture::from_file(Path::new(
+            "assets/Common/Characters/Player_Textures/Player_Greyscale.png",
+        )) {
+            println!("Loaded default texture");
+            tex
+        } else {
+            println!("Using white fallback texture");
+            let img = image::RgbaImage::from_pixel(256, 256, image::Rgba([255, 255, 255, 255]));
+            texture::Texture::from_image(image::DynamicImage::ImageRgba8(img))
+        }
+    };
+
+    // Camera setup
+    let camera = camera::Camera::new(
+        glam::Vec3::new(80.0, 50.0, 80.0),
+        glam::Vec3::new(0.0, 50.0, 0.0),
+        160.0,
+    );
+
+    // Calculate frames to render
+    let anim_duration = anim.duration;
+    let total_anim_frames = anim_duration * args.cycles;
+
+    // Calculate frame skip to achieve target FPS
+    // Hytale animations are 60 FPS, so skip frames to get target FPS
+    let source_fps = 60u32;
+    let frame_skip = (source_fps / args.fps).max(1);
+    let frame_delay_ms = (1000 / args.fps) as u16;
+
+    let frames_to_render: Vec<u32> = (0..total_anim_frames)
+        .step_by(frame_skip as usize)
+        .collect();
+
+    println!();
+    println!("Animation settings:");
+    println!("  Duration: {} frames per cycle", anim_duration);
+    println!("  Cycles: {}", args.cycles);
+    println!("  Total frames: {}", total_anim_frames);
+    println!("  Target FPS: {} (frame skip: {})", args.fps, frame_skip);
+    println!("  Frames to render: {}", frames_to_render.len());
+    println!("  Output size: {}x{}", args.size, args.size);
+    println!("  Output file: {}", args.output);
+    println!();
+
+    // Render frames
+    let mut rendered_frames = Vec::new();
+
+    for (i, &frame) in frames_to_render.iter().enumerate() {
+        print!(
+            "\rRendering frame {}/{} (anim frame {})...  ",
+            i + 1,
+            frames_to_render.len(),
+            frame % anim_duration
+        );
+
+        // Sample animation (wrap around for cycles)
+        let anim_frame = (frame % anim_duration) as f32;
+        let pose = animation::sample_animation(&anim, anim_frame);
+
+        // Build scene
+        let scene = match scene::SceneGraph::from_blockymodel_with_pose(&model, &pose, None) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("\nError building scene at frame {}: {}", frame, e);
+                std::process::exit(1);
+            }
+        };
+
+        // Collect geometry
+        let faces = collect_body_parts(&scene);
+
+        // Render
+        let frame_image = match renderer::render_scene_with_shape_debug(
+            &faces,
+            &texture,
+            &camera,
+            args.size,
+            args.size,
+            args.debug_colors,
+        ) {
+            Ok(img) => img,
+            Err(e) => {
+                eprintln!("\nError rendering frame {}: {}", frame, e);
+                std::process::exit(1);
+            }
+        };
+
+        rendered_frames.push(frame_image);
+    }
+
+    println!(
+        "\rRendered {} frames successfully!                              ",
+        rendered_frames.len()
+    );
+    println!();
+
+    // Export GIF
+    println!("Encoding GIF...");
+    match output::export_gif(&rendered_frames, Path::new(&args.output), frame_delay_ms) {
+        Ok(()) => {
+            println!("Successfully saved to: {}", args.output);
+        }
+        Err(e) => {
+            eprintln!("Error exporting GIF: {}", e);
+            std::process::exit(1);
+        }
+    }
+}

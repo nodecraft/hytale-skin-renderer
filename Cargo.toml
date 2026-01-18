@@ -20,11 +20,20 @@ path = "src/bin/render_pelvis.rs"
 name = "render-thighs"
 path = "src/bin/render_pelvis.rs"
 
+[[bin]]
+name = "render-gif"
+path = "src/bin/render_gif.rs"
+
+[[bin]]
+name = "render-animation"
+path = "src/bin/render_animation.rs"
+
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 glam = "0.28"
+clap = { version = "4.4", features = ["derive"] }
 
 [dev-dependencies]
 # Test utilities if needed

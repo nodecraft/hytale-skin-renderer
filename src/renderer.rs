@@ -73,7 +73,8 @@ pub fn render_scene_with_shape_debug(
     let mut render_faces: Vec<RenderFace> = Vec::new();
 
     // Track unique shapes to assign part indices for debug coloring
-    let mut shape_to_index: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut shape_to_index: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::new();
     let mut next_part_index = 0usize;
 
     for (face, _transform, shape) in faces {
@@ -124,20 +125,13 @@ pub fn render_scene_with_shape_debug(
     // Sort by depth (back to front for correct rendering)
     // Use view-space depth for better precision
     render_faces.sort_by(|a, b| {
-        let depth_a = a.screen_vertices.iter().map(|v| v.2).sum::<f32>() / a.screen_vertices.len() as f32;
-        let depth_b = b.screen_vertices.iter().map(|v| v.2).sum::<f32>() / b.screen_vertices.len() as f32;
-
-        // #region agent log
-        use std::fs::OpenOptions;
-        use std::io::Write;
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(".cursor/debug.log") {
-            let _ = writeln!(file, r#"{{"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"renderer.rs:render_scene_with_shape_debug","message":"Depth comparison","data":{{"depthA":{:.6},"depthB":{:.6},"faceA":"{}","faceB":"{}"}},"timestamp":{}}}"#,
-                depth_a, depth_b, a.texture_face, b.texture_face,
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
-        }
-        // #endregion
-
-        depth_b.partial_cmp(&depth_a).unwrap_or(std::cmp::Ordering::Equal)
+        let depth_a =
+            a.screen_vertices.iter().map(|v| v.2).sum::<f32>() / a.screen_vertices.len() as f32;
+        let depth_b =
+            b.screen_vertices.iter().map(|v| v.2).sum::<f32>() / b.screen_vertices.len() as f32;
+        depth_b
+            .partial_cmp(&depth_a)
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     // Render each face
@@ -156,13 +150,13 @@ pub fn render_scene_with_shape_debug(
 fn get_debug_color(face_name: &str, part_index: usize) -> image::Rgba<u8> {
     // Base colors for each face direction
     let base_color: (f32, f32, f32) = match face_name {
-        "front" => (255.0, 0.0, 0.0),     // Red
-        "back" => (0.0, 255.0, 0.0),      // Green
-        "left" => (0.0, 0.0, 255.0),      // Blue
-        "right" => (255.0, 255.0, 0.0),   // Yellow
-        "top" => (0.0, 255.0, 255.0),     // Cyan
-        "bottom" => (255.0, 0.0, 255.0),  // Magenta
-        _ => (128.0, 128.0, 128.0),       // Gray for unknown
+        "front" => (255.0, 0.0, 0.0),    // Red
+        "back" => (0.0, 255.0, 0.0),     // Green
+        "left" => (0.0, 0.0, 255.0),     // Blue
+        "right" => (255.0, 255.0, 0.0),  // Yellow
+        "top" => (0.0, 255.0, 255.0),    // Cyan
+        "bottom" => (255.0, 0.0, 255.0), // Magenta
+        _ => (128.0, 128.0, 128.0),      // Gray for unknown
     };
 
     // Vary brightness based on part index (cycle through 5 brightness levels)
