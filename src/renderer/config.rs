@@ -1,29 +1,4 @@
-//! Configuration for rendering and tinting
-//!
-//! Provides configuration structures for controlling tinting and rendering behavior.
-
 use crate::texture::TintGradient;
-
-/// Configuration for body part tinting
-///
-/// Maps body part types to their tint gradients.
-///
-/// # Tinting Strategy
-///
-/// - **Skin**: Applied to body, head, hands, feet, and other parts by default
-/// - **Eyes**: Optional tint for eye iris/pupil areas
-/// - **Hair**: Optional tint for hair and eyebrows
-/// - **Underwear**: Optional tint for pelvis underwear area (brightness automatically applied)
-///
-/// # Node Name Mapping
-///
-/// - "Pelvis" → underwear tint
-/// - "Eyes" (except eyelid/eyebrow) → eyes tint
-/// - "Hair" or "Eyebrow" → hair tint
-/// - Background/sclera nodes → no tint (stay white/greyscale)
-/// - Everything else → skin tint
-///
-/// Thigh tops blend with underwear for a seamless transition.
 #[derive(Debug, Clone)]
 pub struct TintConfig {
     /// Tint for skin (body, head, hands, feet)
@@ -57,16 +32,8 @@ impl TintConfig {
             underwear: None,
         }
     }
-
-    /// Set underwear tint with automatic brightness adjustment applied
-    ///
-    /// Brightness is automatically applied to underwear tints as fabric materials
-    /// (Colored_Cotton) need brightening for correct appearance. The precision
-    /// improvements ensure clean, defined lines.
     pub fn with_underwear(mut self, underwear: TintGradient) -> Self {
-        // Use brightness adjustment (2.5) for color matching
-        // Precision improvements in gradient lookup ensure clean, defined lines
-        self.underwear = Some(underwear.with_brightness(2.5));
+        self.underwear = Some(underwear.with_brightness(2.5)); // Needs to be brighter to match in-game
         self
     }
 

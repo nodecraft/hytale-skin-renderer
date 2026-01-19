@@ -42,11 +42,7 @@ impl Texture {
     }
 
     /// Sample a pixel at UV coordinates (0.0 to 1.0 range)
-    ///
-    /// Uses nearest-neighbor sampling with rounding for pixel-perfect rendering.
-    /// This ensures clean, sharp lines without smoothing artifacts.
     pub fn sample_uv(&self, u: f32, v: f32) -> Rgba<u8> {
-        // Round to nearest pixel for pixel-perfect sampling (no smoothing)
         let x = (u * self.width as f32 + 0.5).clamp(0.0, (self.width - 1) as f32) as u32;
         let y = (v * self.height as f32 + 0.5).clamp(0.0, (self.height - 1) as f32) as u32;
         self.image.get_pixel(x, y)
@@ -54,44 +50,37 @@ impl Texture {
 
     /// Sample a pixel using bilinear filtering for smoother, softer appearance
     ///
-    /// Interpolates between 4 neighboring pixels to create a smoother result.
-    /// Uses alpha-aware filtering to avoid transparency artifacts at boundaries.
+    /// Interpolates between 4 neighboring pixels. Uses alpha-aware filtering
+    /// to avoid transparency artifacts at boundaries.
     pub fn sample_uv_bilinear(&self, u: f32, v: f32) -> Rgba<u8> {
         let x = u * self.width as f32;
         let y = v * self.height as f32;
 
-        // Get the four surrounding pixels
         let x0 = x.floor().clamp(0.0, (self.width - 1) as f32) as u32;
         let y0 = y.floor().clamp(0.0, (self.height - 1) as f32) as u32;
         let x1 = (x0 + 1).min(self.width - 1);
         let y1 = (y0 + 1).min(self.height - 1);
 
-        // Fractional parts for interpolation
         let fx = x - x0 as f32;
         let fy = y - y0 as f32;
 
-        // Get the four corner pixels
         let p00 = self.image.get_pixel(x0, y0);
         let p10 = self.image.get_pixel(x1, y0);
         let p01 = self.image.get_pixel(x0, y1);
         let p11 = self.image.get_pixel(x1, y1);
 
-        // Check for alpha discontinuities - if mixing opaque and transparent, use nearest-neighbor
-        let alpha_threshold = 128; // Consider pixels with alpha < 128 as transparent
+        // Alpha discontinuity handling: if mixing opaque and transparent, fallback to nearest
+        let alpha_threshold = 128;
         let alphas = [p00[3], p10[3], p01[3], p11[3]];
         let has_opaque = alphas.iter().any(|&a| a >= alpha_threshold);
         let has_transparent = alphas.iter().any(|&a| a < alpha_threshold);
 
-        // If we have both opaque and transparent pixels, use nearest-neighbor to avoid gaps
         if has_opaque && has_transparent {
-            // Use nearest-neighbor sampling - pick the closest pixel
             let nearest_x = if fx < 0.5 { x0 } else { x1 };
             let nearest_y = if fy < 0.5 { y0 } else { y1 };
             return self.image.get_pixel(nearest_x, nearest_y);
         }
 
-        // All pixels have similar alpha - safe to use bilinear interpolation
-        // Use simple RGB interpolation with alpha handling
         let lerp = |a: u8, b: u8, t: f32| -> u8 { ((a as f32 * (1.0 - t)) + (b as f32 * t)) as u8 };
 
         let lerp_rgba = |a: Rgba<u8>, b: Rgba<u8>, t: f32| -> Rgba<u8> {
@@ -103,15 +92,12 @@ impl Texture {
             ])
         };
 
-        // Interpolate horizontally first
         let top = lerp_rgba(p00, p10, fx);
         let bottom = lerp_rgba(p01, p11, fx);
 
-        // Then interpolate vertically
         lerp_rgba(top, bottom, fy)
     }
 
-    /// Get a pixel at absolute coordinates
     pub fn get_pixel(&self, x: u32, y: u32) -> Rgba<u8> {
         let x = x.min(self.width - 1);
         let y = y.min(self.height - 1);
@@ -131,39 +117,25 @@ impl Texture {
 
 /// A 1D tint gradient for colorizing greyscale textures
 ///
-/// Hytale uses horizontal gradient images where:
-/// - Left (x=0) = darkest shade (shadows)
-/// - Right (x=width-1) = lightest shade (highlights)
-///
-/// The greyscale value from the texture is used as an X-coordinate
-/// lookup into this gradient.
-///
-/// For fabric materials (like Colored_Cotton), the lookup is inverted:
-/// dark greyscale values map to the bright end of the gradient.
+/// The greyscale value from the texture is used as an X-coordinate lookup.
+/// For fabric materials, the lookup can be inverted.
 #[derive(Debug, Clone)]
 pub struct TintGradient {
-    /// The colors in the gradient from dark (index 0) to light (index len-1)
     pixels: Vec<Rgba<u8>>,
-    /// Whether to invert the lookup (for fabric materials)
-    /// When true: dark greyscale → bright color, light greyscale → dark color
     inverted: bool,
-    /// Brightness multiplier (1.0 = normal, >1.0 = brighter, <1.0 = darker)
     brightness: f32,
 }
 
 impl TintGradient {
-    /// Load a tint gradient from a PNG file
     pub fn from_file(path: &Path) -> Result<Self> {
         let image = image::open(path)?;
         Ok(Self::from_image(&image))
     }
 
-    /// Create a tint gradient from an image
     pub fn from_image(image: &DynamicImage) -> Self {
         let (width, height) = image.dimensions();
         let mut pixels = Vec::with_capacity(width as usize);
 
-        // Sample along the horizontal center of the gradient
         let y = height / 2;
         for x in 0..width {
             pixels.push(image.get_pixel(x, y));
@@ -176,7 +148,6 @@ impl TintGradient {
         }
     }
 
-    /// Create a solid color "gradient" (no actual gradation)
     pub fn solid(color: Rgba<u8>) -> Self {
         TintGradient {
             pixels: vec![color; 256],
@@ -185,7 +156,6 @@ impl TintGradient {
         }
     }
 
-    /// Create a white/identity gradient (outputs the greyscale value as RGB)
     pub fn identity() -> Self {
         let pixels: Vec<Rgba<u8>> = (0..=255)
             .map(|i| Rgba([i as u8, i as u8, i as u8, 255]))
@@ -197,78 +167,53 @@ impl TintGradient {
         }
     }
 
-    /// Set inverted lookup mode (for fabric materials)
-    ///
-    /// When inverted, dark greyscale values map to bright colors
-    /// and light greyscale values map to dark colors.
     pub fn with_inverted(mut self, inverted: bool) -> Self {
         self.inverted = inverted;
         self
     }
 
-    /// Set brightness multiplier (1.0 = normal, >1.0 = brighter, <1.0 = darker)
-    ///
-    /// This adjusts the greyscale value before lookup, allowing fine-tuning
-    /// of brightness without full inversion.
     pub fn with_brightness(mut self, brightness: f32) -> Self {
         self.brightness = brightness;
         self
     }
 
-    /// Lookup a color by greyscale value (0.0 = darkest, 1.0 = brightest)
-    ///
-    /// Uses precise floating point calculation for accurate gradient mapping.
+    /// Lookup a color by greyscale value (0.0 to 1.0)
     pub fn lookup(&self, grey: f32) -> Rgba<u8> {
         if self.pixels.is_empty() {
             return Rgba([255, 255, 255, 255]);
         }
 
-        // Use precise calculation: map grey (0.0-1.0) to gradient index
-        // Round to nearest for better precision than truncation
         let len = self.pixels.len() as f32;
         let index = (grey * (len - 1.0) + 0.5).clamp(0.0, len - 1.0) as usize;
         self.pixels[index.min(self.pixels.len() - 1)]
     }
 
     /// Lookup by integer greyscale value (0-255)
-    ///
-    /// If the gradient is inverted, dark values map to bright colors.
-    /// Brightness multiplier is applied to adjust the effective greyscale value.
-    /// Uses precise integer math for cleaner, more defined lines.
     pub fn lookup_u8(&self, grey: u8) -> Rgba<u8> {
         let mut effective_grey = if self.inverted { 255 - grey } else { grey };
 
-        // Apply brightness adjustment with precise clamping
         if self.brightness != 1.0 {
             effective_grey = ((effective_grey as f32 * self.brightness)
                 .round()
                 .clamp(0.0, 255.0)) as u8;
         }
 
-        // Convert to normalized float for lookup (preserves precision)
         self.lookup(effective_grey as f32 / 255.0)
     }
 
-    /// Get the number of colors in the gradient
     pub fn len(&self) -> usize {
         self.pixels.len()
     }
 
-    /// Check if the gradient is empty
     pub fn is_empty(&self) -> bool {
         self.pixels.is_empty()
     }
 }
 
 /// Apply a tint gradient to a greyscale pixel
-///
-/// Takes the luminance of the input pixel and uses it to lookup
-/// a color from the gradient.
 pub fn apply_tint(pixel: Rgba<u8>, gradient: &TintGradient) -> Rgba<u8> {
-    // Use the red channel as luminance (greyscale textures have R=G=B)
     let luminance = pixel[0];
     let mut tinted = gradient.lookup_u8(luminance);
-    // Preserve original alpha
     tinted[3] = pixel[3];
     tinted
 }
@@ -298,8 +243,8 @@ fn apply_rotation(
     u: f32,
     v: f32,
     offset: UvOffset,
-    size_x: f32,
-    size_y: f32,
+    _size_x: f32,
+    _size_y: f32,
     angle: UvAngle,
 ) -> (f32, f32) {
     // Normalize coordinates relative to offset

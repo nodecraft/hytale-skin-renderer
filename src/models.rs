@@ -3,7 +3,6 @@
 use crate::error::{Error, Result};
 use serde::Deserialize;
 
-/// Root blockymodel structure
 #[derive(Debug, Clone, Deserialize)]
 pub struct BlockyModel {
     pub nodes: Vec<Node>,
@@ -13,7 +12,6 @@ pub struct BlockyModel {
     pub format: Option<String>,
 }
 
-/// A node in the blockymodel hierarchy
 #[derive(Debug, Clone, Deserialize)]
 pub struct Node {
     pub id: String,
@@ -26,7 +24,6 @@ pub struct Node {
     pub children: Vec<Node>,
 }
 
-/// 3D vector
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 pub struct Vector3 {
     pub x: f32,
@@ -44,7 +41,6 @@ impl Vector3 {
     }
 }
 
-/// Quaternion for orientation
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Quaternion {
     pub x: f32,
@@ -54,7 +50,6 @@ pub struct Quaternion {
 }
 
 impl Quaternion {
-    /// Identity quaternion (no rotation)
     pub fn identity() -> Self {
         Quaternion {
             x: 0.0,
@@ -65,7 +60,6 @@ impl Quaternion {
     }
 }
 
-/// Shape definition for a node
 #[derive(Debug, Clone, Deserialize)]
 pub struct Shape {
     #[serde(default = "Vector3::zero")]
@@ -107,7 +101,6 @@ fn default_shading_mode() -> String {
     "flat".to_string()
 }
 
-/// Shape type enum
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShapeType {
@@ -116,7 +109,6 @@ pub enum ShapeType {
     None,
 }
 
-/// Shape-specific settings
 #[derive(Debug, Clone, Deserialize)]
 pub struct ShapeSettings {
     #[serde(default, deserialize_with = "deserialize_optional_size")]
@@ -267,7 +259,6 @@ where
     deserializer.deserialize_map(SizeVisitor)
 }
 
-/// Quad normal direction
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum QuadNormal {
@@ -285,7 +276,6 @@ pub enum QuadNormal {
     NegZ,
 }
 
-/// Texture layout mapping faces to UV coordinates
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TextureLayout {
     #[serde(default)]
@@ -302,7 +292,6 @@ pub struct TextureLayout {
     pub bottom: Option<UvFace>,
 }
 
-/// UV face definition with offset, mirror, and rotation
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct UvFace {
     pub offset: UvOffset,
@@ -310,21 +299,18 @@ pub struct UvFace {
     pub angle: UvAngle,
 }
 
-/// UV offset coordinates
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct UvOffset {
     pub x: f32,
     pub y: f32,
 }
 
-/// UV mirror flags
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct UvMirror {
     pub x: bool,
     pub y: bool,
 }
 
-/// UV rotation angle (0, 90, 180, 270)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct UvAngle(pub u32);
 
@@ -338,144 +324,101 @@ impl UvAngle {
     }
 }
 
-// =============================================================================
-// Animation Data Structures
-// =============================================================================
-
-/// Root blockyanim structure
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockyAnimation {
-    /// Duration of the animation in frames
     pub duration: u32,
-    /// Whether to hold the last keyframe after animation ends
     #[serde(default)]
     pub hold_last_keyframe: bool,
-    /// Animation data for each node, keyed by node name
     pub node_animations: std::collections::HashMap<String, NodeAnimation>,
-    /// Format version
     #[serde(default)]
     pub format_version: Option<u32>,
 }
 
-/// Animation tracks for a single node
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeAnimation {
-    /// Position keyframes (Vec3 deltas)
     #[serde(default)]
     pub position: Vec<PositionKeyframe>,
-    /// Orientation keyframes (Quaternion deltas)
     #[serde(default)]
     pub orientation: Vec<OrientationKeyframe>,
-    /// Shape stretch keyframes
     #[serde(default)]
     pub shape_stretch: Vec<StretchKeyframe>,
-    /// Shape visibility keyframes
     #[serde(default)]
     pub shape_visible: Vec<VisibilityKeyframe>,
-    /// Shape UV offset keyframes
     #[serde(default)]
     pub shape_uv_offset: Vec<UvOffsetKeyframe>,
 }
 
-/// A keyframe for position animation
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PositionKeyframe {
-    /// Time in frames
     pub time: u32,
-    /// Position delta to apply
     pub delta: Vector3,
-    /// How to interpolate to this keyframe
     #[serde(default)]
     pub interpolation_type: InterpolationType,
 }
 
-/// A keyframe for orientation animation
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrientationKeyframe {
-    /// Time in frames
     pub time: u32,
-    /// Quaternion delta to apply
     pub delta: Quaternion,
-    /// How to interpolate to this keyframe
     #[serde(default)]
     pub interpolation_type: InterpolationType,
 }
 
-/// A keyframe for stretch animation
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StretchKeyframe {
-    /// Time in frames
     pub time: u32,
-    /// Stretch delta to apply
     pub delta: Vector3,
-    /// How to interpolate to this keyframe
     #[serde(default)]
     pub interpolation_type: InterpolationType,
 }
 
-/// A keyframe for visibility animation
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisibilityKeyframe {
-    /// Time in frames
     pub time: u32,
-    /// Visibility state
     pub delta: bool,
-    /// How to interpolate to this keyframe
     #[serde(default)]
     pub interpolation_type: InterpolationType,
 }
 
-/// A keyframe for UV offset animation
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UvOffsetKeyframe {
-    /// Time in frames
     pub time: u32,
-    /// UV offset delta
     pub delta: UvOffset,
-    /// How to interpolate to this keyframe
     #[serde(default)]
     pub interpolation_type: InterpolationType,
 }
 
-/// Interpolation type for keyframes
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InterpolationType {
-    /// Smooth/eased interpolation (default)
     #[default]
     Smooth,
-    /// Linear interpolation
     Linear,
-    /// Step/instant change
     Step,
 }
 
-/// Parse a blockymodel from JSON
 pub fn parse_blockymodel(json: &str) -> Result<BlockyModel> {
     serde_json::from_str(json)
         .map_err(|e| Error::Parse(format!("Failed to parse blockymodel JSON: {}", e)))
 }
 
-/// Parse a blockymodel from a file
 pub fn parse_blockymodel_from_file(path: &std::path::Path) -> Result<BlockyModel> {
     let contents = std::fs::read_to_string(path)?;
     parse_blockymodel(&contents)
 }
 
-/// Parse a blockyanim (animation) from JSON
 pub fn parse_blockyanim(json: &str) -> Result<BlockyAnimation> {
     serde_json::from_str(json)
         .map_err(|e| Error::Parse(format!("Failed to parse blockyanim JSON: {}", e)))
 }
 
-/// Parse a blockyanim from a file
 pub fn parse_blockyanim_from_file(path: &std::path::Path) -> Result<BlockyAnimation> {
     let contents = std::fs::read_to_string(path)?;
     parse_blockyanim(&contents)

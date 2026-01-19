@@ -1,9 +1,9 @@
+use glam::Mat4;
 use hytale_skin_renderer::camera::Camera;
 use hytale_skin_renderer::geometry::{generate_geometry, Face};
 use hytale_skin_renderer::models::{Shape, ShapeSettings, ShapeType, TextureLayout, Vector3};
 use hytale_skin_renderer::renderer::render_scene;
 use hytale_skin_renderer::texture::Texture;
-use glam::Mat4;
 use image::{Rgba, RgbaImage};
 
 fn create_test_shape() -> Shape {

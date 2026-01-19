@@ -89,12 +89,10 @@ impl JointSpacingConfig {
 }
 
 impl SceneGraph {
-    /// Build a scene graph from a parsed blockymodel
     pub fn from_blockymodel(model: &BlockyModel) -> Result<Self> {
         Self::from_blockymodel_with_config(model, None)
     }
 
-    /// Build a scene graph with joint spacing configuration
     pub fn from_blockymodel_with_config(
         model: &BlockyModel,
         config: Option<&JointSpacingConfig>,
@@ -110,14 +108,6 @@ impl SceneGraph {
     }
 
     /// Build a scene graph with animation pose applied
-    ///
-    /// # Arguments
-    /// * `model` - The blockymodel to build from
-    /// * `pose` - Animation pose data to apply (position and orientation deltas)
-    /// * `config` - Optional joint spacing configuration
-    ///
-    /// # Returns
-    /// A scene graph with the pose applied to all animated nodes
     pub fn from_blockymodel_with_pose(
         model: &BlockyModel,
         pose: &AnimationPose,
@@ -133,7 +123,6 @@ impl SceneGraph {
         Ok(SceneGraph { nodes })
     }
 
-    /// Get all visible nodes with shapes (flattened)
     pub fn get_visible_shapes(&self) -> Vec<(&SceneNode, Mat4)> {
         let mut result = Vec::new();
         for node in &self.nodes {
@@ -143,10 +132,8 @@ impl SceneGraph {
     }
 }
 
-/// Calculate the Y-axis bounds of a shape in its local space
-/// Returns (min_y, max_y) accounting for offset, size, and stretch
+/// Calculate Y-axis bounds of a shape in its local space
 fn calculate_shape_y_bounds(shape: &Shape) -> Option<(f32, f32)> {
-    // Only works for Box shapes with size
     if shape.shape_type != ShapeType::Box {
         return None;
     }
@@ -155,10 +142,8 @@ fn calculate_shape_y_bounds(shape: &Shape) -> Option<(f32, f32)> {
     let offset = shape.offset;
     let stretch = shape.stretch;
 
-    // Calculate half-height with stretch applied
     let half_height = (size.y / 2.0) * stretch.y.abs();
 
-    // Calculate bounds in local space (center is at offset.y)
     let min_y = offset.y - half_height;
     let max_y = offset.y + half_height;
 
@@ -166,37 +151,27 @@ fn calculate_shape_y_bounds(shape: &Shape) -> Option<(f32, f32)> {
 }
 
 /// Calculate Y-axis overlap between parent shape and child node
-/// Returns the overlap amount (positive if overlapping, 0 if separated)
 fn calculate_y_overlap(parent_shape: &Shape, child_node: &Node) -> f32 {
-    // Get parent bounds in parent's local space
     let parent_bounds = match calculate_shape_y_bounds(parent_shape) {
         Some(bounds) => bounds,
-        None => return 0.0, // Parent has no bounds
+        None => return 0.0,
     };
 
-    // Get child bounds in child's local space
     let child_shape = match &child_node.shape {
         Some(shape) => shape,
-        None => return 0.0, // Child has no shape
+        None => return 0.0,
     };
 
     let child_bounds = match calculate_shape_y_bounds(child_shape) {
         Some(bounds) => bounds,
-        None => return 0.0, // Child has no bounds
+        None => return 0.0,
     };
 
-    // Calculate in parent's coordinate space for easier comparison
-    // Parent's bottom is at parent_bounds.0 in parent space
+    // Calculate in parent's coordinate space
     let parent_bottom = parent_bounds.0;
-
-    // Child's top in parent space = child position + child top in child space
     let child_top_in_parent_space = child_node.position.y + child_bounds.1;
 
-    // Overlap: how much parent extends below child's top
-    // If parent_bottom < child_top_in_parent_space, they overlap
     let overlap = child_top_in_parent_space - parent_bottom;
-
-    // Return positive overlap or 0 if separated
     overlap.max(0.0)
 }
 
@@ -298,7 +273,6 @@ fn build_scene_node(
     config: Option<&JointSpacingConfig>,
     pose: Option<&AnimationPose>,
 ) -> Result<SceneNode> {
-    // Get pose deltas for this node if available
     let (position_delta, orientation_delta) = if let Some(p) = pose {
         if let Some(node_pose) = p.get(&node.name) {
             (node_pose.position_delta, node_pose.orientation_delta)
@@ -309,7 +283,6 @@ fn build_scene_node(
         (None, None)
     };
 
-    // Apply position delta from animation
     let final_position = if let Some(delta) = position_delta {
         Vector3 {
             x: node.position.x + delta.x,
@@ -320,14 +293,12 @@ fn build_scene_node(
         node.position
     };
 
-    // Apply orientation delta from animation (quaternion multiplication)
     let final_orientation = if let Some(delta) = orientation_delta {
         multiply_quaternions(&node.orientation, &delta)
     } else {
         node.orientation
     };
 
-    // Build transform for this node with pose-adjusted values
     let node_transform = build_transform_with_offset(
         final_position,
         final_orientation,
@@ -335,15 +306,13 @@ fn build_scene_node(
             x: 1.0,
             y: 1.0,
             z: 1.0,
-        }, // Base scale
-        Vector3::zero(), // Offset applied later if shape exists
+        },
+        Vector3::zero(),
     );
 
-    // Combine with parent transform
     let mut world_transform = multiply_transforms(parent_transform, node_transform);
 
     // Apply joint spacing only when NO animation pose is provided
-    // When animation is used, the pose naturally handles body part positioning
     if pose.is_none() {
         let spacing = calculate_joint_spacing(parent_node, node, config);
         if spacing > 0.0 {
@@ -353,24 +322,21 @@ fn build_scene_node(
         }
     }
 
-    // Process shape if present
     let shape = if let Some(ref s) = node.shape {
-        // Apply shape offset to transform
         if s.visible {
             Some(s.clone())
         } else {
-            None // Filter out invisible shapes
+            None
         }
     } else {
         None
     };
 
-    // NOTE: Shape stretch is applied in geometry generation, not in the transform.
+    // NOTE: Shape stretch is applied in geometry generation.
     // However, shape OFFSET affects where children are positioned - children are positioned
     // relative to the parent's SHAPE CENTER (pivot + offset), not the pivot itself.
-    // This matches the Blockbench plugin behavior (blockymodel.ts lines 517-524).
+    // This matches the Blockbench plugin behavior.
 
-    // Calculate transform for positioning children (includes parent's shape offset)
     let parent_offset = if let Some(ref s) = node.shape {
         glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
     } else {
@@ -378,18 +344,16 @@ fn build_scene_node(
     };
     let child_parent_transform = world_transform * Mat4::from_translation(parent_offset);
 
-    // Recursively build children
     let mut children = Vec::new();
     for child in &node.children {
         let child_node = build_scene_node(child, child_parent_transform, Some(node), config, pose)?;
-
         children.push(child_node);
     }
 
     Ok(SceneNode {
         id: node.id.clone(),
         name: node.name.clone(),
-        transform: world_transform, // Store world_transform, not final_transform with stretch
+        transform: world_transform,
         shape,
         children,
     })
@@ -397,13 +361,9 @@ fn build_scene_node(
 
 fn collect_visible_shapes<'a>(
     node: &'a SceneNode,
-    _transform: Mat4, // Unused - node.transform already contains complete world transform
+    _transform: Mat4,
     result: &mut Vec<(&'a SceneNode, Mat4)>,
 ) {
-    // node.transform already contains the complete world transform (including all ancestors)
-    // built in build_scene_node, so we use it directly without multiplying.
-    // The transform parameter is kept for API consistency but not used.
-
     if let Some(ref shape) = node.shape {
         if shape.visible {
             result.push((node, node.transform));
@@ -411,8 +371,6 @@ fn collect_visible_shapes<'a>(
     }
 
     for child in &node.children {
-        // Pass node.transform (which is already the world transform) for consistency,
-        // though it's not actually used since child.transform is also a world transform.
         collect_visible_shapes(child, node.transform, result);
     }
 }

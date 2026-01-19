@@ -1,7 +1,3 @@
-//! Debug rendering with colored faces
-//!
-//! Provides debug visualization by coloring faces based on their direction.
-
 use crate::error::Result;
 use image::RgbaImage;
 
@@ -20,17 +16,6 @@ pub(crate) struct RenderFace {
     pub tint_gradient: Option<std::sync::Arc<crate::texture::TintGradient>>, // Optional specific tint gradient
 }
 
-/// Get debug color for a face direction, varied by part index for differentiation
-///
-/// Maps face directions to distinct colors:
-/// - front = red
-/// - back = green
-/// - left = blue
-/// - right = yellow
-/// - top = cyan
-/// - bottom = magenta
-///
-/// Brightness varies by part_index to differentiate multiple body parts.
 pub(crate) fn get_debug_color(face_name: &str, part_index: usize) -> image::Rgba<u8> {
     // Base colors for each face direction
     let base_color: (f32, f32, f32) = match face_name {

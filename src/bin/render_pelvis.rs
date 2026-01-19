@@ -159,6 +159,7 @@ fn load_and_attach_cosmetic(
                         shapes: &mut Vec<models::Shape>,
                         texture: &Option<Arc<texture::Texture>>,
                         tint: &Option<Arc<texture::TintGradient>>,
+                        tint_config: &renderer::TintConfig,
                         is_face: bool,
                     ) {
                         for child in children {
@@ -186,15 +187,14 @@ fn load_and_attach_cosmetic(
 
                             if let Some(ref shape) = child.shape {
                                 if shape.visible {
-                                    // 2. Sclera/Background Fix (Case-insensitive)
-                                    let lower_name = child.name.to_lowercase();
-                                    let active_tint = if lower_name.contains("background")
-                                        || lower_name.contains("sclera")
-                                    {
-                                        None
-                                    } else {
-                                        tint.clone()
-                                    };
+                                    // Use get_tint_for_node to check if this node should be tinted
+                                    // (it returns None for parts that shouldn't be tinted, like eye backgrounds/sclera)
+                                    let active_tint =
+                                        if tint_config.get_tint_for_node(&child.name).is_some() {
+                                            tint.clone()
+                                        } else {
+                                            None
+                                        };
 
                                     let geometry =
                                         geometry::generate_geometry(shape, world_transform);
@@ -220,6 +220,7 @@ fn load_and_attach_cosmetic(
                                 shapes,
                                 texture,
                                 tint,
+                                tint_config,
                                 is_face,
                             );
                         }
@@ -233,6 +234,7 @@ fn load_and_attach_cosmetic(
                         shapes,
                         &texture,
                         &tint,
+                        tint_config,
                         def.id.contains("Face"),
                     );
                 }

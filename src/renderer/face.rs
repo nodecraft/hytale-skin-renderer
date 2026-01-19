@@ -11,46 +11,9 @@ use super::config::{RenderConfig, TintConfig};
 use super::debug::RenderFace;
 use super::rasterizer::render_triangle_tinted;
 
-/// Render a face to the image without tinting (convenience wrapper)
-pub(crate) fn render_face_to_image(
-    image: &mut RgbaImage,
-    depth_buffer: &mut [f32],
-    output_width: u32,
-    render_face: &RenderFace,
-    texture: &Texture,
-    shape: Option<&crate::models::Shape>,
-) -> Result<()> {
-    render_face_to_image_tinted(
-        image,
-        depth_buffer,
-        output_width,
-        render_face,
-        texture,
-        shape,
-        None,
-        RenderConfig::default(),
-    )
-}
-
 /// Render a face to the image with optional tinting
 ///
 /// Converts face quads into triangles and calls the rasterizer for each triangle.
-/// Handles:
-/// - Extracting UV face from shape texture layout
-/// - Getting face dimensions from shape size
-/// - Decomposing quads into 2 triangles (0-1-2, 0-2-3)
-/// - Passing node name to rasterizer for tint selection
-///
-/// # Arguments
-///
-/// * `image` - The output image to render into
-/// * `depth_buffer` - Per-pixel depth buffer for z-testing
-/// * `output_width` - Width of the output image (for buffer indexing)
-/// * `render_face` - The face to render
-/// * `texture` - The texture to sample from
-/// * `shape` - Optional shape for texture layout information
-/// * `tint_config` - Optional tint configuration
-/// * `config` - Render configuration (filtering, blur, etc.)
 pub(crate) fn render_face_to_image_tinted(
     image: &mut RgbaImage,
     depth_buffer: &mut [f32],
@@ -76,7 +39,6 @@ pub(crate) fn render_face_to_image_tinted(
         None
     };
 
-    // Use the UV face from shape, or default if not found
     let uv_face = uv_face.unwrap_or_else(|| &crate::models::UvFace {
         offset: crate::models::UvOffset { x: 0.0, y: 0.0 },
         mirror: crate::models::UvMirror { x: false, y: false },
@@ -99,10 +61,8 @@ pub(crate) fn render_face_to_image_tinted(
         (1.0, 1.0)
     };
 
-    // Use specific texture if available
     let texture = render_face.texture.as_deref().unwrap_or(texture);
 
-    // Get vertex UVs from face_data
     let vertices = &render_face.screen_vertices;
     let face_uvs: Vec<(f32, f32)> = render_face
         .face_data

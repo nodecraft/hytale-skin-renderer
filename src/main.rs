@@ -34,7 +34,6 @@ fn main() {
 
     println!("Loading blockymodel from: {:?}", model_path);
 
-    // Parse blockymodel
     let model = match models::parse_blockymodel_from_file(&model_path) {
         Ok(m) => m,
         Err(e) => {
@@ -52,24 +51,20 @@ fn main() {
         }
     };
 
-    // Get visible shapes
     let visible_shapes = scene.get_visible_shapes();
     println!("Found {} visible shapes", visible_shapes.len());
 
-    // Generate geometry
     let mut faces = Vec::new();
     for (node, transform) in &visible_shapes {
         if let Some(ref shape) = node.shape {
             let geometry = geometry::generate_geometry(shape, *transform);
             for face in geometry {
-                // Pass shape information along with face for texture layout
                 faces.push((face, *transform, Some(shape.clone())));
             }
         }
     }
     println!("Generated {} faces", faces.len());
 
-    // Load or create texture
     let texture = if let Some(ref tex_path) = texture_path {
         println!("Loading texture from: {:?}", tex_path);
         match texture::Texture::from_file(tex_path) {
@@ -86,10 +81,8 @@ fn main() {
         texture::Texture::from_image(image::DynamicImage::ImageRgba8(texture_image))
     };
 
-    // Create camera
     let camera = camera::Camera::default_isometric();
 
-    // Render
     println!("Rendering to {}x{}...", 512, 512);
     let image = match renderer::render_scene(&faces, &texture, &camera, 512, 512) {
         Ok(img) => img,
@@ -99,7 +92,6 @@ fn main() {
         }
     };
 
-    // Export PNG
     println!("Exporting to: {:?}", output_path);
     match output::export_png(&image, &output_path) {
         Ok(_) => println!("Successfully rendered to {:?}", output_path),
