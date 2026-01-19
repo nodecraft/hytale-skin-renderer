@@ -7,7 +7,7 @@ pub struct TintConfig {
     pub eyes: Option<TintGradient>,
     /// Tint for hair and eyebrows (optional)
     pub hair: Option<TintGradient>,
-    /// Tint for underwear (pelvis area) - brightness is automatically applied
+    /// Tint for underwear (used for thigh blending) - brightness is automatically applied
     pub underwear: Option<TintGradient>,
 }
 
@@ -40,13 +40,6 @@ impl TintConfig {
     /// Get the appropriate tint gradient for a body part based on its node name
     /// Returns None for parts that should not be tinted (e.g., eye backgrounds/sclera)
     pub fn get_tint_for_node(&self, node_name: &str) -> Option<&TintGradient> {
-        // Pelvis uses underwear tint (underwear is baked into the pelvis texture)
-        if node_name == "Pelvis" {
-            if let Some(ref underwear) = self.underwear {
-                return Some(underwear);
-            }
-        }
-
         // Eye backgrounds/sclera should NOT be tinted - they stay white/greyscale
         let lower_name = node_name.to_lowercase();
         if lower_name.contains("background") || lower_name.contains("sclera") {

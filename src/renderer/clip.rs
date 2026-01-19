@@ -24,10 +24,7 @@ pub enum ClipPlane {
 ///
 /// Returns None if the face is completely outside the frustum,
 /// or Some(clipped_vertices) if any part of the face is visible.
-pub fn clip_face_to_frustum(
-    face: &geometry::Face,
-    vp_matrix: &Mat4,
-) -> Option<Vec<ClipVertex>> {
+pub fn clip_face_to_frustum(face: &geometry::Face, vp_matrix: &Mat4) -> Option<Vec<ClipVertex>> {
     // Transform all vertices to clip space
     let mut vertices: Vec<ClipVertex> = face
         .vertices
@@ -141,11 +138,7 @@ fn is_inside(vertex: &ClipVertex, plane: ClipPlane) -> bool {
 }
 
 /// Compute the intersection point between an edge and a clipping plane
-fn compute_intersection(
-    v1: &ClipVertex,
-    v2: &ClipVertex,
-    plane: ClipPlane,
-) -> Option<ClipVertex> {
+fn compute_intersection(v1: &ClipVertex, v2: &ClipVertex, plane: ClipPlane) -> Option<ClipVertex> {
     // Calculate t parameter where edge crosses plane
     let t = compute_intersection_t(v1, v2, plane)?;
 
@@ -501,7 +494,10 @@ mod tests {
 
         // Should successfully compute intersection, not return None
         let intersection = compute_intersection(&v1, &v2, ClipPlane::Right);
-        assert!(intersection.is_some(), "Nearly parallel edge should be clipped, not dropped");
+        assert!(
+            intersection.is_some(),
+            "Nearly parallel edge should be clipped, not dropped"
+        );
 
         let intersect = intersection.unwrap();
         // Intersection should be very close to the plane boundary
@@ -535,11 +531,17 @@ mod tests {
         let vp_matrix = Mat4::IDENTITY;
 
         let result = clip_face_to_frustum(&face, &vp_matrix);
-        assert!(result.is_some(), "Face crossing left boundary should be clipped");
+        assert!(
+            result.is_some(),
+            "Face crossing left boundary should be clipped"
+        );
 
         let clipped = result.unwrap();
         // Should have 4 vertices after clipping (added 2 intersection points)
-        assert!(clipped.len() >= 3, "Clipped face should have at least 3 vertices");
+        assert!(
+            clipped.len() >= 3,
+            "Clipped face should have at least 3 vertices"
+        );
     }
 
     #[test]
@@ -547,10 +549,19 @@ mod tests {
         // Test that we never silently fail to compute intersections
         let test_cases = vec![
             // Nearly tangent cases
-            (Vec4::new(1.0 - 1e-7, 0.0, 0.0, 1.0), Vec4::new(1.0 + 1e-7, 0.0, 0.0, 1.0)),
-            (Vec4::new(-1.0 - 1e-7, 0.0, 0.0, 1.0), Vec4::new(-1.0 + 1e-7, 0.0, 0.0, 1.0)),
+            (
+                Vec4::new(1.0 - 1e-7, 0.0, 0.0, 1.0),
+                Vec4::new(1.0 + 1e-7, 0.0, 0.0, 1.0),
+            ),
+            (
+                Vec4::new(-1.0 - 1e-7, 0.0, 0.0, 1.0),
+                Vec4::new(-1.0 + 1e-7, 0.0, 0.0, 1.0),
+            ),
             // Edge cases with small denominators
-            (Vec4::new(0.999999, 0.0, 0.0, 1.0), Vec4::new(1.000001, 0.0, 0.0, 1.0)),
+            (
+                Vec4::new(0.999999, 0.0, 0.0, 1.0),
+                Vec4::new(1.000001, 0.0, 0.0, 1.0),
+            ),
         ];
 
         for (clip1, clip2) in test_cases {

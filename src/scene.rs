@@ -669,9 +669,21 @@ mod tests {
 
         // Child is at (5, 0, 0) relative to Parent SHAPE center (which is 10, 20, 30)
         // So child world pos should be (10+5, 20+0, 30+0) = (15, 20, 30)
-        assert!((child_pos.x - 15.0).abs() < 0.1, "Expected x=15.0, got {}", child_pos.x);
-        assert!((child_pos.y - 20.0).abs() < 0.1, "Expected y=20.0, got {}", child_pos.y);
-        assert!((child_pos.z - 30.0).abs() < 0.1, "Expected z=30.0, got {}", child_pos.z);
+        assert!(
+            (child_pos.x - 15.0).abs() < 0.1,
+            "Expected x=15.0, got {}",
+            child_pos.x
+        );
+        assert!(
+            (child_pos.y - 20.0).abs() < 0.1,
+            "Expected y=20.0, got {}",
+            child_pos.y
+        );
+        assert!(
+            (child_pos.z - 30.0).abs() < 0.1,
+            "Expected z=30.0, got {}",
+            child_pos.z
+        );
     }
 
     #[test]

@@ -1,10 +1,10 @@
+use glam::Mat4;
 use hytale_skin_renderer::*;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
-use std::path::{Path};
+use std::path::Path;
 use std::sync::Arc;
-use glam::Mat4;
 
 type TintedFace = (
     geometry::Face,
@@ -64,7 +64,9 @@ fn attach_cosmetic(
         }
     };
 
-    let texture = texture::Texture::from_file(&texture_path).ok().map(Arc::new);
+    let texture = texture::Texture::from_file(&texture_path)
+        .ok()
+        .map(Arc::new);
     let tint = match def.gradient_set.as_deref() {
         Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
         Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
@@ -79,7 +81,8 @@ fn attach_cosmetic(
             } else {
                 glam::Vec3::ZERO
             };
-            let initial_transform = anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
+            let initial_transform =
+                anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
 
             process_children(
                 &root_node.children,
@@ -150,7 +153,7 @@ fn process_children(
 fn main() {
     let assets_path = Path::new("assets/Common");
     let registry = cosmetics::CosmeticRegistry::load_from_assets(Path::new("assets")).unwrap();
-    
+
     // Load fallbacks
     let fallbacks_path = Path::new("assets/Cosmetics/CharacterCreator/HaircutFallbacks.json");
     let fallbacks: HashMap<String, String> = if let Ok(file) = File::open(fallbacks_path) {
@@ -165,7 +168,8 @@ fn main() {
     let scene = scene::SceneGraph::from_blockymodel(&model).unwrap();
 
     let skin_config = skin::SkinConfig::from_file(Path::new("skin.json")).unwrap();
-    let tints = skin::ResolvedTints::from_skin_config(&skin_config, &assets_path.join("TintGradients"));
+    let tints =
+        skin::ResolvedTints::from_skin_config(&skin_config, &assets_path.join("TintGradients"));
 
     let skin_tint = texture::TintGradient::from_file(&tints.skin_tone).unwrap();
     let mut tint_config = renderer::TintConfig::with_skin(skin_tint);
@@ -213,7 +217,13 @@ fn main() {
                     if let Some(fallback_id) = fallbacks.get(hair_type) {
                         if let Some(fallback_def) = registry.get_haircut(fallback_id) {
                             println!("Adding generic fallback: {}", fallback_id);
-                            attach_cosmetic(fallback_def, &scene, &mut faces, &tint_config, assets_path);
+                            attach_cosmetic(
+                                fallback_def,
+                                &scene,
+                                &mut faces,
+                                &tint_config,
+                                assets_path,
+                            );
                         }
                     }
                 }
@@ -227,7 +237,13 @@ fn main() {
                         let mut variant_def = def.clone();
                         variant_def.model = Some(variant.model.clone());
                         variant_def.greyscale_texture = Some(variant.greyscale_texture.clone());
-                        attach_cosmetic(&variant_def, &scene, &mut faces, &tint_config, assets_path);
+                        attach_cosmetic(
+                            &variant_def,
+                            &scene,
+                            &mut faces,
+                            &tint_config,
+                            assets_path,
+                        );
                     } else {
                         // If variant not found, maybe the second part was just the color?
                         // "WavyShort.BrownDark" -> WavyShort is ID, BrownDark is color.
@@ -284,14 +300,19 @@ fn main() {
         });
     }
 
-    let player_texture = texture::Texture::from_file(&assets_path.join("Characters/Player_Textures/Player_Greyscale.png")).unwrap();
+    let player_texture = texture::Texture::from_file(
+        &assets_path.join("Characters/Player_Textures/Player_Greyscale.png"),
+    )
+    .unwrap();
     let camera = camera::Camera::new(
         glam::Vec3::new(40.0, 100.0, 40.0),
         glam::Vec3::new(0.0, 95.0, 0.0),
         80.0,
     );
 
-    let image = renderer::render_scene_tinted(&faces, &player_texture, &camera, 512, 512, &tint_config).unwrap();
+    let image =
+        renderer::render_scene_tinted(&faces, &player_texture, &camera, 512, 512, &tint_config)
+            .unwrap();
     output::export_png(&image, Path::new("hair_render.png")).unwrap();
     println!("Rendered to hair_render.png");
 }

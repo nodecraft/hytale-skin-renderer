@@ -1,9 +1,9 @@
+use crate::error::Result;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
-use crate::error::Result;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -37,7 +37,8 @@ impl CosmeticRegistry {
         let haircut_path = assets_path.join("Cosmetics/CharacterCreator/Haircuts.json");
         if let Ok(file) = File::open(&haircut_path) {
             let reader = BufReader::new(file);
-            let list: Vec<CosmeticDefinition> = serde_json::from_reader(reader).map_err(|e| crate::Error::Parse(e.to_string()))?;
+            let list: Vec<CosmeticDefinition> =
+                serde_json::from_reader(reader).map_err(|e| crate::Error::Parse(e.to_string()))?;
             for item in list {
                 haircuts.insert(item.id.clone(), item);
             }

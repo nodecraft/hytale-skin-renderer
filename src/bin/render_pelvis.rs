@@ -1,10 +1,10 @@
+use hytale_skin_renderer::cosmetics::CosmeticDefinition;
 use hytale_skin_renderer::*;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 use std::sync::Arc;
-use hytale_skin_renderer::cosmetics::CosmeticDefinition;
 
 /// Extended face tuple that includes node name for tint mapping and specific texture/tint
 type TintedFace = (
@@ -142,19 +142,28 @@ fn load_and_attach_cosmetic(
         let model_path_str = match &def.model {
             Some(m) => m,
             None => {
-                println!("  Cosmetic {} has no base model, skipping base attachment", cosmetic_id);
+                println!(
+                    "  Cosmetic {} has no base model, skipping base attachment",
+                    cosmetic_id
+                );
                 return;
             }
         };
         let texture_path_str = match &def.greyscale_texture {
             Some(t) => t,
             None => {
-                println!("  Cosmetic {} has no base texture, skipping base attachment", cosmetic_id);
+                println!(
+                    "  Cosmetic {} has no base texture, skipping base attachment",
+                    cosmetic_id
+                );
                 return;
             }
         };
 
-        println!("Loading cosmetic: {} (model: {})", cosmetic_id, model_path_str);
+        println!(
+            "Loading cosmetic: {} (model: {})",
+            cosmetic_id, model_path_str
+        );
         let model_path = Path::new("assets/Common").join(model_path_str);
 
         if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
@@ -173,14 +182,18 @@ fn load_and_attach_cosmetic(
 
             for root_node in &model.nodes {
                 if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
-                    println!("    Attaching node {} to anchor {}", root_node.name, anchor_node.name);
-                    
+                    println!(
+                        "    Attaching node {} to anchor {}",
+                        root_node.name, anchor_node.name
+                    );
+
                     let anchor_offset = if let Some(ref s) = anchor_node.shape {
                         glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
                     } else {
                         glam::Vec3::ZERO
                     };
-                    let initial_parent_transform = anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
+                    let initial_parent_transform =
+                        anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
 
                     // Recursive function to process children
                     fn process_children(
@@ -233,7 +246,8 @@ fn load_and_attach_cosmetic(
                             } else {
                                 glam::Vec3::ZERO
                             };
-                            let child_parent_transform = world_transform * glam::Mat4::from_translation(child_offset);
+                            let child_parent_transform =
+                                world_transform * glam::Mat4::from_translation(child_offset);
 
                             process_children(
                                 &child.children,
@@ -284,11 +298,11 @@ fn attach_variant(
             let mut variant_def = def.clone();
             variant_def.model = Some(variant.model.clone());
             variant_def.greyscale_texture = Some(variant.greyscale_texture.clone());
-            
+
             let vid = variant_def.id.clone();
             let mut temp_registry = HashMap::new();
             temp_registry.insert(vid.clone(), variant_def);
-            
+
             load_and_attach_cosmetic(&vid, &temp_registry, scene, faces, shapes, tint_config);
         }
     }
@@ -299,7 +313,7 @@ fn main() {
     let anim_path = Path::new("assets/Common/Characters/Animations/Default/Idle.blockyanim");
 
     let full_registry = load_full_registry();
-    
+
     // Load hair fallbacks
     let fallbacks_path = Path::new("assets/Cosmetics/CharacterCreator/HaircutFallbacks.json");
     let fallbacks: HashMap<String, String> = if let Ok(file) = File::open(fallbacks_path) {
@@ -446,14 +460,21 @@ fn main() {
             let mut parts = haircut_str.split('.');
             let haircut_id = parts.next().unwrap();
             let variant_or_color = parts.next();
-            
+
             if let Some(def) = full_registry.haircuts.get(haircut_id) {
                 // 1. Check for generic fallback
                 if def.requires_generic_haircut.unwrap_or(false) {
                     if let Some(hair_type) = &def.hair_type {
                         if let Some(fallback_id) = fallbacks.get(hair_type) {
                             println!("Attaching generic hair fallback: {}", fallback_id);
-                            load_and_attach_cosmetic(fallback_id, &full_registry.haircuts, &scene, &mut faces, &mut shapes, &tint_config);
+                            load_and_attach_cosmetic(
+                                fallback_id,
+                                &full_registry.haircuts,
+                                &scene,
+                                &mut faces,
+                                &mut shapes,
+                                &tint_config,
+                            );
                         }
                     }
                 }
@@ -463,14 +484,29 @@ fn main() {
                 if let Some(v_id) = variant_or_color {
                     if let Some(variants) = &def.variants {
                         if variants.contains_key(v_id) {
-                            attach_variant(def, v_id, &full_registry.haircuts, &scene, &mut faces, &mut shapes, &tint_config);
+                            attach_variant(
+                                def,
+                                v_id,
+                                &full_registry.haircuts,
+                                &scene,
+                                &mut faces,
+                                &mut shapes,
+                                &tint_config,
+                            );
                             attached = true;
                         }
                     }
                 }
-                
+
                 if !attached {
-                    load_and_attach_cosmetic(haircut_id, &full_registry.haircuts, &scene, &mut faces, &mut shapes, &tint_config);
+                    load_and_attach_cosmetic(
+                        haircut_id,
+                        &full_registry.haircuts,
+                        &scene,
+                        &mut faces,
+                        &mut shapes,
+                        &tint_config,
+                    );
                 }
             }
         }

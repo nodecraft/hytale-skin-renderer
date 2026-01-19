@@ -1,12 +1,18 @@
 use glam::Mat4;
 use hytale_skin_renderer::geometry::generate_geometry;
-use hytale_skin_renderer::models::{Shape, ShapeSettings, ShapeType, TextureLayout, Vector3, QuadNormal};
+use hytale_skin_renderer::models::{
+    QuadNormal, Shape, ShapeSettings, ShapeType, TextureLayout, Vector3,
+};
 
 #[test]
 fn test_double_sided_quad_uvs() {
     let shape = Shape {
         offset: Vector3::zero(),
-        stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+        stretch: Vector3 {
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+        },
         texture_layout: TextureLayout::default(),
         shape_type: ShapeType::Quad,
         settings: ShapeSettings {
