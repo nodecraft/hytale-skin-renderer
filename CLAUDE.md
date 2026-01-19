@@ -9,6 +9,8 @@ This project is a Rust-based tool designed to parse and render Hytale `.blockymo
 - `src/bin/*.rs`: Additional CLI tools for specific rendering tasks (animations, specific body parts).
 - `Cargo.toml`: Project dependencies and configuration.
 - `tests/integration.rs`: Integration tests ensuring the rendering pipeline works correctly with sample models.
+- `assets/`: Contains all Hytale assets, including models, textures, animations, and tint gradients.
+- `references/`: Contains references to earlier attempts at the renderer, the official Blockbench plugin, and screenshots of the player in-game.
 
 ## Usage
 

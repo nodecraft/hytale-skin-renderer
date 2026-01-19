@@ -36,6 +36,7 @@ fn load_cosmetic_registry() -> CosmeticRegistry {
         "assets/Cosmetics/CharacterCreator/Eyes.json",
         "assets/Cosmetics/CharacterCreator/Eyebrows.json",
         "assets/Cosmetics/CharacterCreator/Mouths.json",
+        "assets/Cosmetics/CharacterCreator/Ears.json",
     ];
 
     for path in files {
@@ -134,9 +135,11 @@ fn load_and_attach_cosmetic(
     tint_config: &renderer::TintConfig,
 ) {
     if let Some(def) = registry.get(cosmetic_id) {
+        println!("Loading cosmetic: {} (model: {})", cosmetic_id, def.model);
         let model_path = Path::new("assets/Common").join(&def.model);
 
         if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
+            println!("  Found model file, attaching to scene...");
             let texture_path = Path::new("assets/Common").join(&def.texture);
             let texture = texture::Texture::from_file(&texture_path)
                 .ok()
@@ -151,6 +154,7 @@ fn load_and_attach_cosmetic(
 
             for root_node in &model.nodes {
                 if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
+                    println!("    Attaching node {} to anchor {}", root_node.name, anchor_node.name);
                     // Recursive function to process children
                     fn process_children(
                         children: &[models::Node],
@@ -239,7 +243,11 @@ fn load_and_attach_cosmetic(
                     );
                 }
             }
+        } else {
+            eprintln!("  Failed to load model: {:?}", model_path);
         }
+    } else {
+        println!("Cosmetic ID {} not found in registry", cosmetic_id);
     }
 }
 
@@ -348,6 +356,16 @@ fn main() {
         if let Some(ref fid) = config.skin.mouth {
             load_and_attach_cosmetic(
                 fid.split('.').next().unwrap(),
+                &cosmetic_registry,
+                &scene,
+                &mut faces,
+                &mut shapes,
+                &tint_config,
+            );
+        }
+        if let Some(ref id) = config.skin.ears {
+            load_and_attach_cosmetic(
+                id,
                 &cosmetic_registry,
                 &scene,
                 &mut faces,
