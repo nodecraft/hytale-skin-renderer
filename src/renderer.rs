@@ -775,8 +775,8 @@ fn render_triangle_tinted(
                                     tex_v,
                                 );
 
-                                // Top of thigh side faces start at V=77. Blend top 3 pixels.
-                                let is_top = abs_v >= 77.0 && abs_v < 80.0;
+                                // Top of thigh side faces start at V=77. Blend top 6 pixels.
+                                let is_top = abs_v >= 77.0 && abs_v < 83.0;
 
                                 let selected_tint = if is_top {
                                     tc.underwear.as_ref()
@@ -804,10 +804,24 @@ fn render_triangle_tinted(
                                     )
                                 };
 
-                                if let Some(selected_gradient) = selected_tint {
-                                    apply_tint(raw_pixel, selected_gradient)
+                                // Darken the pixel if applying underwear tint to thigh
+                                // This matches the dark underwear fabric brightness against the light skin
+                                let pixel_to_tint = if is_top {
+                                    let factor = 0.3;
+                                    image::Rgba([
+                                        (raw_pixel[0] as f32 * factor) as u8,
+                                        (raw_pixel[1] as f32 * factor) as u8,
+                                        (raw_pixel[2] as f32 * factor) as u8,
+                                        raw_pixel[3],
+                                    ])
                                 } else {
                                     raw_pixel
+                                };
+
+                                if let Some(selected_gradient) = selected_tint {
+                                    apply_tint(pixel_to_tint, selected_gradient)
+                                } else {
+                                    pixel_to_tint
                                 }
                             } else {
                                 // Standard single tint for other nodes (or Pelvis if threshold is 0)
