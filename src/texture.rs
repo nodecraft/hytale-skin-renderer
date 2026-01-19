@@ -42,7 +42,7 @@ impl Texture {
     }
 
     /// Sample a pixel at UV coordinates (0.0 to 1.0 range)
-    /// 
+    ///
     /// Uses nearest-neighbor sampling with rounding for pixel-perfect rendering.
     /// This ensures clean, sharp lines without smoothing artifacts.
     pub fn sample_uv(&self, u: f32, v: f32) -> Rgba<u8> {
@@ -92,9 +92,7 @@ impl Texture {
 
         // All pixels have similar alpha - safe to use bilinear interpolation
         // Use simple RGB interpolation with alpha handling
-        let lerp = |a: u8, b: u8, t: f32| -> u8 {
-            ((a as f32 * (1.0 - t)) + (b as f32 * t)) as u8
-        };
+        let lerp = |a: u8, b: u8, t: f32| -> u8 { ((a as f32 * (1.0 - t)) + (b as f32 * t)) as u8 };
 
         let lerp_rgba = |a: Rgba<u8>, b: Rgba<u8>, t: f32| -> Rgba<u8> {
             Rgba([
@@ -239,12 +237,14 @@ impl TintGradient {
     /// Uses precise integer math for cleaner, more defined lines.
     pub fn lookup_u8(&self, grey: u8) -> Rgba<u8> {
         let mut effective_grey = if self.inverted { 255 - grey } else { grey };
-        
+
         // Apply brightness adjustment with precise clamping
         if self.brightness != 1.0 {
-            effective_grey = ((effective_grey as f32 * self.brightness).round().clamp(0.0, 255.0)) as u8;
+            effective_grey = ((effective_grey as f32 * self.brightness)
+                .round()
+                .clamp(0.0, 255.0)) as u8;
         }
-        
+
         // Convert to normalized float for lookup (preserves precision)
         self.lookup(effective_grey as f32 / 255.0)
     }
@@ -309,21 +309,24 @@ fn apply_rotation(
     match angle.as_degrees() {
         0 => (u, v),
         90 => {
-            // Rotate 90 degrees clockwise
-            let new_u = offset.x + rel_v;
-            let new_v = offset.y + size_x - rel_u;
+            // Rotate 90 degrees: Region extends Left (-X) and Down (+Y)
+            // offset is Top-Right of the texture region
+            let new_u = offset.x - rel_v;
+            let new_v = offset.y + rel_u;
             (new_u, new_v)
         }
         180 => {
-            // Rotate 180 degrees
-            let new_u = offset.x + size_x - rel_u;
-            let new_v = offset.y + size_y - rel_v;
+            // Rotate 180 degrees: Region extends Left (-X) and Up (-Y)
+            // offset is Bottom-Right of the texture region
+            let new_u = offset.x - rel_u;
+            let new_v = offset.y - rel_v;
             (new_u, new_v)
         }
         270 => {
-            // Rotate 270 degrees clockwise (90 counter-clockwise)
-            let new_u = offset.x + size_y - rel_v;
-            let new_v = offset.y + rel_u;
+            // Rotate 270 degrees: Region extends Right (+X) and Up (-Y)
+            // offset is Bottom-Left of the texture region
+            let new_u = offset.x + rel_v;
+            let new_v = offset.y - rel_u;
             (new_u, new_v)
         }
         _ => (u, v), // Unknown angle, return unchanged
@@ -514,56 +517,72 @@ mod tests {
     #[test]
     fn test_rotation_90_degrees() {
         let face = UvFace {
-            offset: UvOffset { x: 0.0, y: 0.0 },
+            offset: UvOffset { x: 10.0, y: 10.0 }, // Offset acts as Top-Right
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(90),
         };
 
-        // At (0.5, 0.5) in 8x12 texture, should rotate
-        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.5, 0.5);
-        // After 90 deg rotation: u becomes v, v becomes (size_x - u)
-        assert!((u - 6.0).abs() < 0.001); // v * size_x = 0.5 * 12 = 6
-        assert!((v - 4.0).abs() < 0.001); // size_x - u * size_x = 8 - 4 = 4
+        // Size 8x12
+        // Face TL (0,0) -> Tex (ox, oy) = (10, 10)
+        // Face TR (8,0) -> Tex (ox, oy+8) = (10, 18)
+        // Face BL (0,12) -> Tex (ox-12, oy) = (-2, 10)
+        // Face BR (8,12) -> Tex (ox-12, oy+8) = (-2, 18)
+
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
+        assert!((u - 10.0).abs() < 0.001);
+        assert!((v - 10.0).abs() < 0.001);
+
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 0.0); // rel_u=8, rel_v=0
+                                                                      // new_u = 10 - 0 = 10
+                                                                      // new_v = 10 + 8 = 18
+        assert!((u - 10.0).abs() < 0.001);
+        assert!((v - 18.0).abs() < 0.001);
     }
 
     #[test]
     fn test_rotation_180_degrees() {
         let face = UvFace {
-            offset: UvOffset { x: 0.0, y: 0.0 },
+            offset: UvOffset { x: 10.0, y: 10.0 }, // Offset acts as Bottom-Right
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(180),
         };
 
-        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.5, 0.5);
-        // After 180 deg: both flipped
-        assert!((u - 4.0).abs() < 0.001); // size_x - u = 8 - 4
-        assert!((v - 6.0).abs() < 0.001); // size_y - v = 12 - 6
+        // Size 8x12
+        // Face TL (0,0) -> Tex (10, 10)
+        // Face BR (8,12) -> Tex (10-8, 10-12) = (2, -2)
+
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
+        assert!((u - 10.0).abs() < 0.001);
+        assert!((v - 10.0).abs() < 0.001);
+
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 1.0); // rel_u=8, rel_v=12
+        assert!((u - 2.0).abs() < 0.001);
+        assert!((v - (-2.0)).abs() < 0.001);
     }
 
     #[test]
     fn test_rotation_270_degrees() {
         let face = UvFace {
-            offset: UvOffset { x: 0.0, y: 0.0 },
+            offset: UvOffset { x: 10.0, y: 10.0 }, // Offset acts as Bottom-Left
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(270),
         };
 
-        // Test that 270 degree rotation produces different results than 0 degrees
-        let (u0, v0) = transform_uv_coords(&face, 8.0, 12.0, 0.5, 0.5);
+        // Size 8x12
+        // Face TL (0,0) -> Tex (10, 10)
+        // Face TR (8,0) -> Tex (10, 10-8) = (10, 2)
+        // Face BL (0,12) -> Tex (10+12, 10) = (22, 10)
+        // Face BR (8,12) -> Tex (10+12, 10-8) = (22, 2)
 
-        let face_0 = UvFace {
-            offset: UvOffset { x: 0.0, y: 0.0 },
-            mirror: UvMirror { x: false, y: false },
-            angle: UvAngle(0),
-        };
-        let (u_no_rot, v_no_rot) = transform_uv_coords(&face_0, 8.0, 12.0, 0.5, 0.5);
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
+        assert!((u - 10.0).abs() < 0.001);
+        assert!((v - 10.0).abs() < 0.001);
 
-        // 270 degree rotation should produce different coordinates
-        assert!((u0 - u_no_rot).abs() > 0.1 || (v0 - v_no_rot).abs() > 0.1);
-
-        // Result should be valid (finite)
-        assert!(u0.is_finite());
-        assert!(v0.is_finite());
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 1.0); // rel_u=8, rel_v=12
+                                                                      // new_u = 10 + 12 = 22
+                                                                      // new_v = 10 - 8 = 2
+        assert!((u - 22.0).abs() < 0.001);
+        assert!((v - 2.0).abs() < 0.001);
     }
 
     #[test]

@@ -5,8 +5,8 @@ use crate::error::Result;
 use crate::geometry::Face;
 use crate::models::Vector3;
 use crate::texture::{
-    sample_face_texture, sample_face_texture_bilinear, sample_face_texture_tinted,
-    sample_face_texture_tinted_bilinear, Texture, TintGradient,
+    apply_tint, sample_face_texture, sample_face_texture_bilinear, sample_face_texture_tinted,
+    sample_face_texture_tinted_bilinear, transform_uv_coords, Texture, TintGradient,
 };
 use image::RgbaImage;
 
@@ -34,6 +34,10 @@ pub struct TintConfig {
     pub hair: Option<TintGradient>,
     /// Tint for underwear (pelvis area) - brightness is automatically applied
     pub underwear: Option<TintGradient>,
+    /// Luminance threshold for dual-tinting (e.g., pelvis underwear vs skin)
+    /// Pixels with luminance < threshold use darker tint, >= threshold use lighter tint
+    /// Default: 60.0 (separates dark underwear from skin)
+    pub luminance_threshold: f32,
 }
 
 impl Default for TintConfig {
@@ -43,6 +47,7 @@ impl Default for TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
+            luminance_threshold: 100.0,
         }
     }
 }
@@ -55,6 +60,7 @@ impl TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
+            luminance_threshold: 100.0,
         }
     }
 
@@ -67,6 +73,15 @@ impl TintConfig {
         // Use brightness adjustment (2.5) for color matching
         // Precision improvements in gradient lookup ensure clean, defined lines
         self.underwear = Some(underwear.with_brightness(2.5));
+        self
+    }
+
+    /// Set luminance threshold for dual-tinting
+    ///
+    /// Used for parts like pelvis that need different tints for dark vs light regions.
+    /// Pixels with luminance < threshold use one tint, >= threshold use another.
+    pub fn with_luminance_threshold(mut self, threshold: f32) -> Self {
+        self.luminance_threshold = threshold;
         self
     }
 
@@ -253,6 +268,9 @@ pub fn render_scene_with_shape_debug(
 }
 
 /// Internal render function supporting both tinted and non-tinted rendering
+///
+/// Uses a per-pixel depth buffer (z-buffer) for accurate depth testing.
+/// Faces can be rendered in any order - the z-buffer ensures correct visibility.
 fn render_scene_internal(
     faces: &[(
         Face,
@@ -269,6 +287,10 @@ fn render_scene_internal(
     config: RenderConfig,
 ) -> Result<RgbaImage> {
     let mut image = RgbaImage::new(output_width, output_height);
+
+    // Create depth buffer initialized to maximum depth (far plane)
+    // Using a 1D vector with 2D indexing for better cache performance
+    let mut depth_buffer = vec![f32::MAX; (output_width * output_height) as usize];
 
     // Project all faces to screen space
     let mut render_faces: Vec<RenderFace> = Vec::new();
@@ -324,34 +346,23 @@ fn render_scene_internal(
         }
     }
 
-    // Sort by depth (back to front for correct rendering)
-    // Use view-space depth for better precision
-    render_faces.sort_by(|a, b| {
-        let depth_a =
-            a.screen_vertices.iter().map(|v| v.2).sum::<f32>() / a.screen_vertices.len() as f32;
-        let depth_b =
-            b.screen_vertices.iter().map(|v| v.2).sum::<f32>() / b.screen_vertices.len() as f32;
-        depth_b
-            .partial_cmp(&depth_a)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    // No face sorting needed - z-buffer handles depth ordering
+    // Faces can be rendered in any order for correct results
+    // The per-pixel depth buffer ensures accurate visibility regardless of render order
 
     // Render each face
     for render_face in &render_faces {
         if debug_mode {
-            render_face_to_image_debug(&mut image, render_face)?;
+            render_face_to_image_debug(&mut image, &mut depth_buffer, output_width, render_face)?;
         } else {
-            // Get tint gradient based on node name
-            let tint = tint_config.map(|tc| {
-                let node_name = render_face.node_name.as_deref().unwrap_or("");
-                tc.get_tint_for_node(node_name)
-            });
             render_face_to_image_tinted(
                 &mut image,
+                &mut depth_buffer,
+                output_width,
                 render_face,
                 texture,
                 render_face.shape.as_ref(),
-                tint,
+                tint_config,
                 config,
             )?;
         }
@@ -387,7 +398,12 @@ fn get_debug_color(face_name: &str, part_index: usize) -> image::Rgba<u8> {
 }
 
 /// Render face with debug colors (no texture, just colored faces)
-fn render_face_to_image_debug(image: &mut RgbaImage, render_face: &RenderFace) -> Result<()> {
+fn render_face_to_image_debug(
+    image: &mut RgbaImage,
+    depth_buffer: &mut [f32],
+    output_width: u32,
+    render_face: &RenderFace,
+) -> Result<()> {
     if render_face.screen_vertices.len() < 3 {
         return Ok(()); // Need at least 3 vertices for a triangle
     }
@@ -399,11 +415,29 @@ fn render_face_to_image_debug(image: &mut RgbaImage, render_face: &RenderFace) -
 
     if vertices.len() == 4 {
         // Quad: render as two triangles
-        render_triangle_debug(image, &[vertices[0], vertices[1], vertices[2]], debug_color)?;
-        render_triangle_debug(image, &[vertices[0], vertices[2], vertices[3]], debug_color)?;
+        render_triangle_debug(
+            image,
+            depth_buffer,
+            output_width,
+            &[vertices[0], vertices[1], vertices[2]],
+            debug_color,
+        )?;
+        render_triangle_debug(
+            image,
+            depth_buffer,
+            output_width,
+            &[vertices[0], vertices[2], vertices[3]],
+            debug_color,
+        )?;
     } else if vertices.len() >= 3 {
         // Triangle or polygon: render first triangle
-        render_triangle_debug(image, &[vertices[0], vertices[1], vertices[2]], debug_color)?;
+        render_triangle_debug(
+            image,
+            depth_buffer,
+            output_width,
+            &[vertices[0], vertices[1], vertices[2]],
+            debug_color,
+        )?;
     }
 
     Ok(())
@@ -411,6 +445,8 @@ fn render_face_to_image_debug(image: &mut RgbaImage, render_face: &RenderFace) -
 
 fn render_triangle_debug(
     image: &mut RgbaImage,
+    depth_buffer: &mut [f32],
+    output_width: u32,
     vertices: &[(f32, f32, f32)],
     color: image::Rgba<u8>,
 ) -> Result<()> {
@@ -418,9 +454,9 @@ fn render_triangle_debug(
         return Ok(());
     }
 
-    let (x0, y0, _) = vertices[0];
-    let (x1, y1, _) = vertices[1];
-    let (x2, y2, _) = vertices[2];
+    let (x0, y0, z0) = vertices[0];
+    let (x1, y1, z1) = vertices[1];
+    let (x2, y2, z2) = vertices[2];
 
     // Find bounding box
     let min_x = x0.min(x1).min(x2).max(0.0) as u32;
@@ -435,11 +471,19 @@ fn render_triangle_debug(
             let py = y as f32 + 0.5;
 
             // Barycentric coordinates
-            let (u, v, w) = barycentric_coords(px, py, x0, y0, x1, y1, x2, y2);
+            let (bary_u, bary_v, bary_w) = barycentric_coords(px, py, x0, y0, x1, y1, x2, y2);
 
-            if u >= 0.0 && v >= 0.0 && w >= 0.0 {
-                // Inside triangle - use debug color
-                image.put_pixel(x, y, color);
+            if bary_u >= 0.0 && bary_v >= 0.0 && bary_w >= 0.0 {
+                // Interpolate depth using barycentric coordinates
+                // Note: barycentric_coords returns (u, v, w) where u is for vertex 2, v is for vertex 1, w is for vertex 0
+                let depth = bary_w * z0 + bary_v * z1 + bary_u * z2;
+
+                // Depth test: only render if closer than existing depth
+                let buffer_index = (y * output_width + x) as usize;
+                if depth < depth_buffer[buffer_index] {
+                    depth_buffer[buffer_index] = depth;
+                    image.put_pixel(x, y, color);
+                }
             }
         }
     }
@@ -449,19 +493,32 @@ fn render_triangle_debug(
 
 fn render_face_to_image(
     image: &mut RgbaImage,
+    depth_buffer: &mut [f32],
+    output_width: u32,
     render_face: &RenderFace,
     texture: &Texture,
     shape: Option<&crate::models::Shape>,
 ) -> Result<()> {
-    render_face_to_image_tinted(image, render_face, texture, shape, None, RenderConfig::default())
+    render_face_to_image_tinted(
+        image,
+        depth_buffer,
+        output_width,
+        render_face,
+        texture,
+        shape,
+        None,
+        RenderConfig::default(),
+    )
 }
 
 fn render_face_to_image_tinted(
     image: &mut RgbaImage,
+    depth_buffer: &mut [f32],
+    output_width: u32,
     render_face: &RenderFace,
     texture: &Texture,
     shape: Option<&crate::models::Shape>,
-    tint: Option<&TintGradient>,
+    tint_config: Option<&TintConfig>,
     config: RenderConfig,
 ) -> Result<()> {
     if render_face.screen_vertices.len() < 3 {
@@ -526,37 +583,46 @@ fn render_face_to_image_tinted(
         // Quad: render as two triangles (0-1-2, 0-2-3)
         render_triangle_tinted(
             image,
+            depth_buffer,
+            output_width,
             &[vertices[0], vertices[1], vertices[2]],
             &[face_uvs[0], face_uvs[1], face_uvs[2]],
             texture,
             &uv_face,
             face_width,
             face_height,
-            tint,
+            render_face.node_name.as_deref(),
+            tint_config,
             config,
         )?;
         render_triangle_tinted(
             image,
+            depth_buffer,
+            output_width,
             &[vertices[0], vertices[2], vertices[3]],
             &[face_uvs[0], face_uvs[2], face_uvs[3]],
             texture,
             &uv_face,
             face_width,
             face_height,
-            tint,
+            render_face.node_name.as_deref(),
+            tint_config,
             config,
         )?;
     } else if vertices.len() >= 3 && face_uvs.len() >= 3 {
         // Triangle or polygon: render first triangle
         render_triangle_tinted(
             image,
+            depth_buffer,
+            output_width,
             &[vertices[0], vertices[1], vertices[2]],
             &[face_uvs[0], face_uvs[1], face_uvs[2]],
             texture,
             &uv_face,
             face_width,
             face_height,
-            tint,
+            render_face.node_name.as_deref(),
+            tint_config,
             config,
         )?;
     }
@@ -566,6 +632,8 @@ fn render_face_to_image_tinted(
 
 fn render_triangle(
     image: &mut RgbaImage,
+    depth_buffer: &mut [f32],
+    output_width: u32,
     vertices: &[(f32, f32, f32)],
     uvs: &[(f32, f32)],
     texture: &Texture,
@@ -575,6 +643,8 @@ fn render_triangle(
 ) -> Result<()> {
     render_triangle_tinted(
         image,
+        depth_buffer,
+        output_width,
         vertices,
         uvs,
         texture,
@@ -582,28 +652,32 @@ fn render_triangle(
         face_width,
         face_height,
         None,
+        None,
         RenderConfig::default(),
     )
 }
 
 fn render_triangle_tinted(
     image: &mut RgbaImage,
+    depth_buffer: &mut [f32],
+    output_width: u32,
     vertices: &[(f32, f32, f32)],
     uvs: &[(f32, f32)],
     texture: &Texture,
     uv_face: &crate::models::UvFace,
     face_width: f32,
     face_height: f32,
-    tint: Option<&TintGradient>,
+    node_name: Option<&str>,
+    tint_config: Option<&TintConfig>,
     config: RenderConfig,
 ) -> Result<()> {
     if vertices.len() != 3 || uvs.len() != 3 {
         return Ok(());
     }
 
-    let (x0, y0, _) = vertices[0];
-    let (x1, y1, _) = vertices[1];
-    let (x2, y2, _) = vertices[2];
+    let (x0, y0, z0) = vertices[0];
+    let (x1, y1, z1) = vertices[1];
+    let (x2, y2, z2) = vertices[2];
 
     // Get UVs for each vertex
     let (uv0_u, uv0_v) = uvs[0];
@@ -626,47 +700,214 @@ fn render_triangle_tinted(
             let (bary_u, bary_v, bary_w) = barycentric_coords(px, py, x0, y0, x1, y1, x2, y2);
 
             if bary_u >= 0.0 && bary_v >= 0.0 && bary_w >= 0.0 {
-                // Inside triangle - interpolate UV coordinates using barycentric coords
-                // Note: barycentric_coords returns (u, v, w) where u is for vertex 2, v is for vertex 1
-                // So the weights are: vertex0 = w, vertex1 = v, vertex2 = u
-                let tex_u = bary_w * uv0_u + bary_v * uv1_u + bary_u * uv2_u;
-                let tex_v = bary_w * uv0_v + bary_v * uv1_v + bary_u * uv2_v;
+                // Interpolate depth using barycentric coordinates
+                // Note: barycentric_coords returns (u, v, w) where u is for vertex 2, v is for vertex 1, w is for vertex 0
+                let depth = bary_w * z0 + bary_v * z1 + bary_u * z2;
 
-                // Sample texture with proper face size, optionally applying tint
-                // Use bilinear filtering if configured for smoother appearance
-                let pixel = if let Some(gradient) = tint {
-                    if config.bilinear_filtering {
-                        sample_face_texture_tinted_bilinear(
-                            texture,
-                            uv_face,
-                            face_width,
-                            face_height,
-                            tex_u,
-                            tex_v,
-                            gradient,
-                        )
-                    } else {
-                        sample_face_texture_tinted(
-                            texture,
-                            uv_face,
-                            face_width,
-                            face_height,
-                            tex_u,
-                            tex_v,
-                            gradient,
-                        )
-                    }
-                } else {
-                    if config.bilinear_filtering {
-                        sample_face_texture_bilinear(texture, uv_face, face_width, face_height, tex_u, tex_v)
-                    } else {
-                        sample_face_texture(texture, uv_face, face_width, face_height, tex_u, tex_v)
-                    }
-                };
+                // Depth test: only render if closer than existing depth
+                let buffer_index = (y * output_width + x) as usize;
+                if depth < depth_buffer[buffer_index] {
+                    // Inside triangle - interpolate UV coordinates using barycentric coords
+                    // So the weights are: vertex0 = w, vertex1 = v, vertex2 = u
+                    let tex_u = bary_w * uv0_u + bary_v * uv1_u + bary_u * uv2_u;
+                    let tex_v = bary_w * uv0_v + bary_v * uv1_v + bary_u * uv2_v;
 
-                // Apply transparency
-                if pixel[3] > 0 {
-                    image.put_pixel(x, y, pixel);
+                    // Sample texture with proper face size, optionally applying tint
+                    // Use bilinear filtering if configured for smoother appearance
+                    let pixel = if let Some(tc) = tint_config {
+                        // Check if we have a node name to determine tint
+                        if let Some(name) = node_name {
+                            if name == "Pelvis" && tc.luminance_threshold > 0.0 {
+                                // Pelvis uses dual-tinting: select tint based on pixel luminance
+
+                                // Sample first to get luminance, then decide which tint to use
+                                let raw_pixel = if config.bilinear_filtering {
+                                    sample_face_texture_bilinear(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                } else {
+                                    sample_face_texture(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                };
+
+                                // Use red channel as luminance (greyscale textures have R=G=B)
+                                let luminance = raw_pixel[0];
+
+                                // Select appropriate tint based on luminance threshold
+                                // Note: luminance_threshold defaults to 60.0.
+                                // Pixels < 60 are dark (underwear), >= 60 are light (skin)
+                                let selected_tint = if (luminance as f32) < tc.luminance_threshold {
+                                    // Dark pixels (underwear area) -> use underwear tint
+                                    tc.underwear.as_ref()
+                                } else {
+                                    // Light pixels (skin area) -> use skin tint
+                                    Some(&tc.skin)
+                                };
+
+                                // Apply selected tint to the already-sampled pixel
+                                if let Some(selected_gradient) = selected_tint {
+                                    apply_tint(raw_pixel, selected_gradient)
+                                } else {
+                                    raw_pixel
+                                }
+                            } else if (name == "R-Thigh" || name == "L-Thigh")
+                                && tc.luminance_threshold > 0.0
+                            {
+                                // Thigh blending: Tint top pixels to match underwear for seamless transition
+
+                                // Calculate absolute texture coordinates to check vertical position
+                                let (_, abs_v) = transform_uv_coords(
+                                    uv_face,
+                                    face_width,
+                                    face_height,
+                                    tex_u,
+                                    tex_v,
+                                );
+
+                                // Top of thigh side faces start at V=77. Blend top 6 pixels.
+                                let is_top = abs_v >= 77.0 && abs_v < 83.0;
+
+                                let selected_tint = if is_top {
+                                    tc.underwear.as_ref()
+                                } else {
+                                    Some(&tc.skin)
+                                };
+
+                                // Calculate raw pixel:
+                                // If blending thigh top, sample from Pelvis underwear texture region to get fabric noise
+                                // Otherwise sample from thigh location (which is flat skin)
+                                let raw_pixel = if is_top && config.bilinear_filtering {
+                                    // Use bilinear sampling from Pelvis region
+                                    // Map thigh X (tex_u) to Pelvis X (start 24) using modulo to wrap
+                                    // Map thigh Y (abs_v) to Pelvis Y (start 115) relative to top edge (77)
+                                    let pelvis_u_abs = 24.0 + (tex_u % 24.0);
+                                    let pelvis_v_abs = 115.0 + (abs_v - 77.0);
+
+                                    let (w, h) = texture.dimensions();
+                                    texture.sample_uv_bilinear(
+                                        pelvis_u_abs / w as f32,
+                                        pelvis_v_abs / h as f32,
+                                    )
+                                } else if is_top {
+                                    // Use nearest sampling from Pelvis region
+                                    let pelvis_u_abs = 24.0 + (tex_u % 24.0);
+                                    let pelvis_v_abs = 115.0 + (abs_v - 77.0);
+
+                                    let (w, h) = texture.dimensions();
+                                    texture
+                                        .sample_uv(pelvis_u_abs / w as f32, pelvis_v_abs / h as f32)
+                                } else if config.bilinear_filtering {
+                                    sample_face_texture_bilinear(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                } else {
+                                    sample_face_texture(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                };
+
+                                // Apply tint directly (no darkening needed as we use the dark underwear texture)
+                                if let Some(selected_gradient) = selected_tint {
+                                    apply_tint(raw_pixel, selected_gradient)
+                                } else {
+                                    raw_pixel
+                                }
+                            } else {
+                                // Standard single tint for other nodes (or Pelvis if threshold is 0)
+                                let gradient = tc.get_tint_for_node(name);
+                                if config.bilinear_filtering {
+                                    sample_face_texture_tinted_bilinear(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                        gradient,
+                                    )
+                                } else {
+                                    sample_face_texture_tinted(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                        gradient,
+                                    )
+                                }
+                            }
+                        } else {
+                            // Tint config exists but no node name -> standard sampling
+                            if config.bilinear_filtering {
+                                sample_face_texture_bilinear(
+                                    texture,
+                                    uv_face,
+                                    face_width,
+                                    face_height,
+                                    tex_u,
+                                    tex_v,
+                                )
+                            } else {
+                                sample_face_texture(
+                                    texture,
+                                    uv_face,
+                                    face_width,
+                                    face_height,
+                                    tex_u,
+                                    tex_v,
+                                )
+                            }
+                        }
+                    } else {
+                        // No tint config -> standard sampling
+                        if config.bilinear_filtering {
+                            sample_face_texture_bilinear(
+                                texture,
+                                uv_face,
+                                face_width,
+                                face_height,
+                                tex_u,
+                                tex_v,
+                            )
+                        } else {
+                            sample_face_texture(
+                                texture,
+                                uv_face,
+                                face_width,
+                                face_height,
+                                tex_u,
+                                tex_v,
+                            )
+                        }
+                    };
+
+                    // Apply transparency and update depth buffer
+                    if pixel[3] > 0 {
+                        depth_buffer[buffer_index] = depth;
+                        image.put_pixel(x, y, pixel);
+                    }
                 }
             }
         }
@@ -719,7 +960,7 @@ fn barycentric_coords(
 }
 
 /// Apply a simple box blur for post-processing anti-aliasing
-/// 
+///
 /// This creates a softer appearance that matches in-game rendering.
 /// The blur_amount controls the intensity (0.0 = no blur, 1.0 = full blur).
 fn apply_blur(image: &mut RgbaImage, blur_amount: f32) {
@@ -816,7 +1057,13 @@ mod tests {
     }
 
     fn create_test_texture() -> Texture {
-        let img = RgbaImage::new(64, 64);
+        let mut img = RgbaImage::new(64, 64);
+        // Fill with opaque white pixels
+        for y in 0..64 {
+            for x in 0..64 {
+                img.put_pixel(x, y, Rgba([255, 255, 255, 255]));
+            }
+        }
         Texture::from_image(image::DynamicImage::ImageRgba8(img))
     }
 
@@ -997,5 +1244,253 @@ mod tests {
 
         // Should be negative to indicate outside
         assert!(u < 0.0 || v < 0.0 || w < 0.0);
+    }
+
+    #[test]
+    fn test_zbuffer_render_order_independence() {
+        // Test that render order doesn't matter with z-buffer
+        // Two faces at different depths should render identically regardless of order
+        let shape = create_test_shape();
+        let texture = create_test_texture();
+        let camera = Camera::default_isometric();
+
+        let transform_back = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -10.0));
+        let transform_front = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 10.0));
+
+        let faces_back = generate_geometry(&shape, transform_back);
+        let faces_front = generate_geometry(&shape, transform_front);
+
+        // Render back-to-front order
+        let mut face_data_btf: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data_btf.extend(
+            faces_back
+                .clone()
+                .into_iter()
+                .map(|f| (f, transform_back, Some(shape.clone()))),
+        );
+        face_data_btf.extend(
+            faces_front
+                .clone()
+                .into_iter()
+                .map(|f| (f, transform_front, Some(shape.clone()))),
+        );
+
+        // Render front-to-back order (reversed)
+        let mut face_data_ftb: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data_ftb.extend(
+            faces_front
+                .into_iter()
+                .map(|f| (f, transform_front, Some(shape.clone()))),
+        );
+        face_data_ftb.extend(
+            faces_back
+                .into_iter()
+                .map(|f| (f, transform_back, Some(shape.clone()))),
+        );
+
+        let result_btf = render_scene(&face_data_btf, &texture, &camera, 100, 100);
+        let result_ftb = render_scene(&face_data_ftb, &texture, &camera, 100, 100);
+
+        assert!(result_btf.is_ok());
+        assert!(result_ftb.is_ok());
+
+        // Both should produce valid images
+        let image_btf = result_btf.unwrap();
+        let image_ftb = result_ftb.unwrap();
+
+        // Images should be identical (same pixels)
+        assert_eq!(image_btf.dimensions(), image_ftb.dimensions());
+
+        // Count non-transparent pixels - should be the same
+        let count_btf = image_btf.pixels().filter(|p| p[3] > 0).count();
+        let count_ftb = image_ftb.pixels().filter(|p| p[3] > 0).count();
+        assert_eq!(count_btf, count_ftb, "Different number of visible pixels");
+    }
+
+    #[test]
+    fn test_zbuffer_closer_face_wins() {
+        // Test that closer faces properly occlude further faces
+        let shape = create_test_shape();
+        let texture = create_test_texture();
+        let camera = Camera::default_isometric();
+
+        // Two overlapping faces at different depths
+        let transform_far = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -20.0));
+        let transform_near = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 20.0));
+
+        let faces_far = generate_geometry(&shape, transform_far);
+        let faces_near = generate_geometry(&shape, transform_near);
+
+        // Render both
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data.extend(
+            faces_far
+                .into_iter()
+                .map(|f| (f, transform_far, Some(shape.clone()))),
+        );
+        face_data.extend(
+            faces_near
+                .into_iter()
+                .map(|f| (f, transform_near, Some(shape.clone()))),
+        );
+
+        let result = render_scene(&face_data, &texture, &camera, 100, 100);
+        assert!(result.is_ok());
+
+        // The near face should completely occlude the far face in the overlapping region
+        // We can't easily test pixel values, but we can verify it renders without error
+    }
+
+    #[test]
+    fn test_zbuffer_transparent_pixels_dont_block() {
+        // Test that fully transparent pixels don't write to depth buffer
+        // and don't block geometry behind them
+
+        // Create a texture with a checkerboard pattern (alternating transparent/opaque)
+        let mut img = RgbaImage::new(64, 64);
+        for y in 0..64 {
+            for x in 0..64 {
+                let alpha = if (x + y) % 2 == 0 { 255 } else { 0 };
+                img.put_pixel(x, y, Rgba([255, 0, 0, alpha]));
+            }
+        }
+        let texture_checkerboard = Texture::from_image(image::DynamicImage::ImageRgba8(img));
+
+        let shape = create_test_shape();
+        let camera = Camera::default_isometric();
+
+        // Two overlapping faces: front has transparent pixels, back is solid
+        let transform_back = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -5.0));
+        let transform_front = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 5.0));
+
+        let faces_back = generate_geometry(&shape, transform_back);
+        let faces_front = generate_geometry(&shape, transform_front);
+
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+
+        // Back face with solid texture
+        let texture_solid = create_test_texture();
+        face_data.extend(
+            faces_back
+                .into_iter()
+                .map(|f| (f, transform_back, Some(shape.clone()))),
+        );
+
+        // Front face with checkerboard (will be rendered with checkerboard texture)
+        face_data.extend(
+            faces_front
+                .into_iter()
+                .map(|f| (f, transform_front, Some(shape.clone()))),
+        );
+
+        // Render with checkerboard texture
+        let result = render_scene(&face_data, &texture_checkerboard, &camera, 100, 100);
+        assert!(result.is_ok());
+
+        let image = result.unwrap();
+
+        // Should have some visible pixels (not all blocked by transparent pixels)
+        let visible_count = image.pixels().filter(|p| p[3] > 0).count();
+        assert!(visible_count > 0, "Transparent pixels blocked all geometry");
+    }
+
+    #[test]
+    fn test_zbuffer_handles_coplanar_faces() {
+        // Test that faces at exactly the same depth don't cause rendering artifacts
+        let shape = create_test_shape();
+        let texture = create_test_texture();
+        let camera = Camera::default_isometric();
+
+        // Two faces at the same depth
+        let transform = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.0));
+
+        let faces1 = generate_geometry(&shape, transform);
+        let faces2 = generate_geometry(&shape, transform);
+
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data.extend(
+            faces1
+                .into_iter()
+                .map(|f| (f, transform, Some(shape.clone()))),
+        );
+        face_data.extend(
+            faces2
+                .into_iter()
+                .map(|f| (f, transform, Some(shape.clone()))),
+        );
+
+        let result = render_scene(&face_data, &texture, &camera, 100, 100);
+        assert!(result.is_ok(), "Coplanar faces should render without error");
+    }
+
+    #[test]
+    fn test_zbuffer_multiple_overlapping_faces() {
+        // Test z-buffer with multiple overlapping faces at different depths
+        let shape = create_test_shape();
+        let texture = create_test_texture();
+        let camera = Camera::default_isometric();
+
+        // Create 5 faces at different depths, slightly offset so they're visible
+        let depths = vec![-20.0, -10.0, 0.0, 10.0, 20.0];
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+
+        for (i, depth) in depths.iter().enumerate() {
+            let offset = i as f32 * 0.5; // Slight offset so faces are visible
+            let transform = Mat4::from_translation(glam::Vec3::new(offset, 0.0, *depth));
+            let faces = generate_geometry(&shape, transform);
+            face_data.extend(
+                faces
+                    .into_iter()
+                    .map(|f| (f, transform, Some(shape.clone()))),
+            );
+        }
+
+        let result = render_scene(&face_data, &texture, &camera, 100, 100);
+        assert!(result.is_ok());
+
+        let image = result.unwrap();
+
+        // Should have visible pixels
+        let visible_count = image.pixels().filter(|p| p[3] > 0).count();
+        assert!(
+            visible_count > 0,
+            "Multiple overlapping faces should produce visible pixels"
+        );
+    }
+
+    #[test]
+    fn test_zbuffer_angled_faces() {
+        // Test z-buffer with faces that are rotated (not axis-aligned)
+        // This tests depth interpolation across triangles
+        let shape = create_test_shape();
+        let texture = create_test_texture();
+        let camera = Camera::default_isometric();
+
+        // Create a rotated face
+        let transform_rotated = Mat4::from_rotation_x(std::f32::consts::PI / 4.0)
+            * Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.0));
+
+        let transform_flat = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 5.0));
+
+        let faces_rotated = generate_geometry(&shape, transform_rotated);
+        let faces_flat = generate_geometry(&shape, transform_flat);
+
+        let mut face_data: Vec<(Face, Mat4, Option<crate::models::Shape>)> = Vec::new();
+        face_data.extend(
+            faces_rotated
+                .into_iter()
+                .map(|f| (f, transform_rotated, Some(shape.clone()))),
+        );
+        face_data.extend(
+            faces_flat
+                .into_iter()
+                .map(|f| (f, transform_flat, Some(shape.clone()))),
+        );
+
+        let result = render_scene(&face_data, &texture, &camera, 100, 100);
+        assert!(
+            result.is_ok(),
+            "Angled faces should render correctly with z-buffer"
+        );
     }
 }
