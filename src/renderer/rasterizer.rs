@@ -32,6 +32,7 @@ pub(crate) fn render_triangle_tinted(
     tint_config: Option<&TintConfig>,
     config: RenderConfig,
     specific_tint: Option<&TintGradient>,
+    face_normal: glam::Vec3,
 ) -> Result<()> {
     if vertices.len() != 3 || uvs.len() != 3 {
         return Ok(());
@@ -164,6 +165,21 @@ pub(crate) fn render_triangle_tinted(
                         )
                     } else {
                         sample_face_texture(texture, uv_face, face_width, face_height, tex_u, tex_v)
+                    };
+
+                    // Apply lighting if enabled (after tinting, before alpha check)
+                    let pixel = if config.light_config.enabled {
+                        let n_dot_l = face_normal.dot(config.light_config.light_direction).max(0.0);
+                        let lighting = (config.light_config.ambient + config.light_config.diffuse * n_dot_l).min(1.0);
+
+                        image::Rgba([
+                            (pixel[0] as f32 * lighting) as u8,
+                            (pixel[1] as f32 * lighting) as u8,
+                            (pixel[2] as f32 * lighting) as u8,
+                            pixel[3], // Alpha unchanged
+                        ])
+                    } else {
+                        pixel
                     };
 
                     if pixel[3] > 0 {

@@ -1,4 +1,5 @@
 use crate::error::Result;
+use glam::Vec3;
 use image::RgbaImage;
 
 use super::math::barycentric_coords;
@@ -14,6 +15,7 @@ pub(crate) struct RenderFace {
     pub node_name: Option<String>,           // Node name for tint mapping
     pub texture: Option<std::sync::Arc<crate::texture::Texture>>, // Optional specific texture
     pub tint_gradient: Option<std::sync::Arc<crate::texture::TintGradient>>, // Optional specific tint gradient
+    pub normal: Vec3, // Face normal for lighting
 }
 
 pub(crate) fn get_debug_color(face_name: &str, part_index: usize) -> image::Rgba<u8> {

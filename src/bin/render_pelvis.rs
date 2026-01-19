@@ -528,8 +528,8 @@ fn main() {
     .unwrap();
     let camera = camera::Camera::new(
         glam::Vec3::new(80.0, 50.0, 80.0),
-        glam::Vec3::new(0.0, 50.0, 0.0),
-        160.0,
+        glam::Vec3::new(0.0, 60.0, 0.0),
+        140.0,
     );
     let image =
         renderer::render_scene_tinted(&faces, &texture, &camera, 1024, 1024, &tint_config).unwrap();

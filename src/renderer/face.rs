@@ -87,6 +87,7 @@ pub(crate) fn render_face_to_image_tinted(
             tint_config,
             config,
             render_face.tint_gradient.as_deref(),
+            render_face.normal,
         )?;
         render_triangle_tinted(
             image,
@@ -102,6 +103,7 @@ pub(crate) fn render_face_to_image_tinted(
             tint_config,
             config,
             render_face.tint_gradient.as_deref(),
+            render_face.normal,
         )?;
     } else if vertices.len() >= 3 && face_uvs.len() >= 3 {
         // Triangle or polygon: render first triangle
@@ -119,6 +121,7 @@ pub(crate) fn render_face_to_image_tinted(
             tint_config,
             config,
             render_face.tint_gradient.as_deref(),
+            render_face.normal,
         )?;
     }
 

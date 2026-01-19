@@ -7,6 +7,7 @@ pub struct ClipVertex {
     pub world_pos: Vec3,
     pub uv: (f32, f32),
     pub clip_pos: Vec4,
+    pub normal: Vec3,
 }
 
 /// Clipping plane in clip space
@@ -36,6 +37,7 @@ pub fn clip_face_to_frustum(face: &geometry::Face, vp_matrix: &Mat4) -> Option<V
                 world_pos: v.position,
                 uv: v.uv,
                 clip_pos,
+                normal: v.normal,
             }
         })
         .collect();
@@ -143,6 +145,8 @@ fn compute_intersection(v1: &ClipVertex, v2: &ClipVertex, plane: ClipPlane) -> O
     let t = compute_intersection_t(v1, v2, plane)?;
 
     // Interpolate all attributes
+    let normal = v1.normal.lerp(v2.normal, t).normalize();
+
     Some(ClipVertex {
         world_pos: v1.world_pos.lerp(v2.world_pos, t),
         uv: (
@@ -150,6 +154,7 @@ fn compute_intersection(v1: &ClipVertex, v2: &ClipVertex, plane: ClipPlane) -> O
             v1.uv.1 + t * (v2.uv.1 - v1.uv.1),
         ),
         clip_pos: v1.clip_pos.lerp(v2.clip_pos, t),
+        normal,
     })
 }
 
@@ -269,12 +274,14 @@ mod tests {
             world_pos: Vec3::ZERO,
             uv: (0.0, 0.0),
             clip_pos: Vec4::new(0.5, 0.0, 0.0, 1.0),
+            normal: Vec3::ZERO,
         };
 
         let outside = ClipVertex {
             world_pos: Vec3::ZERO,
             uv: (0.0, 0.0),
             clip_pos: Vec4::new(-2.0, 0.0, 0.0, 1.0),
+            normal: Vec3::ZERO,
         };
 
         assert!(is_inside(&inside, ClipPlane::Left));
@@ -336,12 +343,14 @@ mod tests {
             world_pos: Vec3::new(0.0, 0.0, 0.0),
             uv: (0.0, 0.0),
             clip_pos: Vec4::new(-0.5, 0.0, 0.0, 1.0), // Inside
+            normal: Vec3::ZERO,
         };
 
         let v2 = ClipVertex {
             world_pos: Vec3::new(2.0, 0.0, 0.0),
             uv: (1.0, 1.0),
             clip_pos: Vec4::new(1.5, 0.0, 0.0, 1.0), // Outside right plane (x > w)
+            normal: Vec3::ZERO,
         };
 
         // Compute intersection with right plane (x = w)
@@ -402,16 +411,19 @@ mod tests {
                 world_pos: Vec3::new(0.0, 0.0, 0.0),
                 uv: (0.0, 0.0),
                 clip_pos: Vec4::new(0.0, 0.0, 0.0, 1.0),
+                normal: Vec3::ZERO,
             },
             ClipVertex {
                 world_pos: Vec3::new(1.0, 0.0, 0.0),
                 uv: (1.0, 0.0),
                 clip_pos: Vec4::new(0.5, 0.0, 0.0, 1.0),
+                normal: Vec3::ZERO,
             },
             ClipVertex {
                 world_pos: Vec3::new(0.5, 1.0, 0.0),
                 uv: (0.5, 1.0),
                 clip_pos: Vec4::new(0.25, 0.5, 0.0, 1.0),
+                normal: Vec3::ZERO,
             },
         ];
 
@@ -461,16 +473,19 @@ mod tests {
                 world_pos: Vec3::ZERO,
                 uv: (0.0, 0.0),
                 clip_pos: Vec4::new(10.0, 0.0, 0.0, 1.0), // All outside right
+                normal: Vec3::ZERO,
             },
             ClipVertex {
                 world_pos: Vec3::ZERO,
                 uv: (0.0, 0.0),
                 clip_pos: Vec4::new(11.0, 0.0, 0.0, 1.0),
+                normal: Vec3::ZERO,
             },
             ClipVertex {
                 world_pos: Vec3::ZERO,
                 uv: (0.0, 0.0),
                 clip_pos: Vec4::new(10.5, 1.0, 0.0, 1.0),
+                normal: Vec3::ZERO,
             },
         ];
 
@@ -484,12 +499,14 @@ mod tests {
             world_pos: Vec3::new(0.0, 0.0, 0.0),
             uv: (0.0, 0.0),
             clip_pos: Vec4::new(0.99999, 0.0, 0.0, 1.0), // Barely inside right plane
+            normal: Vec3::ZERO,
         };
 
         let v2 = ClipVertex {
             world_pos: Vec3::new(0.1, 0.0, 0.0),
             uv: (1.0, 0.0),
             clip_pos: Vec4::new(1.00001, 0.0, 0.0, 1.0), // Barely outside right plane
+            normal: Vec3::ZERO,
         };
 
         // Should successfully compute intersection, not return None
@@ -569,11 +586,13 @@ mod tests {
                 world_pos: Vec3::ZERO,
                 uv: (0.0, 0.0),
                 clip_pos: clip1,
+                normal: Vec3::ZERO,
             };
             let v2 = ClipVertex {
                 world_pos: Vec3::ZERO,
                 uv: (1.0, 1.0),
                 clip_pos: clip2,
+                normal: Vec3::ZERO,
             };
 
             // All these cases should compute intersections successfully

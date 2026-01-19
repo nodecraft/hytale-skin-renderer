@@ -12,7 +12,7 @@ mod postprocess;
 mod rasterizer;
 
 // Re-export public API
-pub use config::{RenderConfig, TintConfig};
+pub use config::{LightConfig, RenderConfig, TintConfig};
 
 use crate::camera::Camera;
 use crate::error::Result;
@@ -218,6 +218,9 @@ fn render_scene_internal(
 
         // Clip face to frustum (returns clipped vertices in clip space)
         if let Some(clipped_vertices) = clip::clip_face_to_frustum(face, &vp_matrix) {
+            // Extract face normal from first vertex for lighting
+            let face_normal = clipped_vertices[0].normal;
+
             // Project clipped vertices to screen space
             let mut screen_vertices = Vec::new();
             let mut face_vertices_world = Vec::new();
@@ -304,14 +307,12 @@ fn render_scene_internal(
                     node_name: node_name.clone(),
                     texture: specific_texture.clone(),
                     tint_gradient: specific_tint.clone(),
+                    normal: face_normal,
                 });
             }
         }
     }
 
-    // No face sorting needed - z-buffer handles depth ordering
-    // Faces can be rendered in any order for correct results
-    // The per-pixel depth buffer ensures accurate visibility regardless of render order
 
     // Render each face
     for render_face in &render_faces {

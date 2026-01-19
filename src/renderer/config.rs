@@ -1,5 +1,6 @@
 use crate::skin::ResolvedTints;
 use crate::texture::TintGradient;
+use glam::Vec3;
 use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct TintConfig {
@@ -88,6 +89,31 @@ impl TintConfig {
     }
 }
 
+/// Lighting configuration for adding depth through diffuse shading
+#[derive(Debug, Clone, Copy)]
+pub struct LightConfig {
+    /// Enable lighting (disable for flat textured rendering)
+    pub enabled: bool,
+    /// Light direction vector (should be normalized)
+    pub light_direction: Vec3,
+    /// Ambient light coefficient (0.0 = fully dark shadows, 1.0 = no shadows)
+    pub ambient: f32,
+    /// Diffuse light coefficient (0.0 = no directional lighting, 1.0 = full contrast)
+    pub diffuse: f32,
+}
+
+impl Default for LightConfig {
+    fn default() -> Self {
+        // Minecraft-style lighting from above and slightly forward
+        LightConfig {
+            enabled: true,
+            light_direction: Vec3::new(0.2, 1.0, 0.3).normalize(),
+            ambient: 0.85,
+            diffuse: 0.5,
+        }
+    }
+}
+
 /// Render configuration options
 #[derive(Debug, Clone, Copy)]
 pub struct RenderConfig {
@@ -95,6 +121,8 @@ pub struct RenderConfig {
     pub bilinear_filtering: bool,
     /// Apply post-processing blur for anti-aliasing (0.0 = none, 1.0 = full)
     pub blur_amount: f32,
+    /// Lighting configuration for depth perception
+    pub light_config: LightConfig,
 }
 
 impl Default for RenderConfig {
@@ -102,6 +130,42 @@ impl Default for RenderConfig {
         RenderConfig {
             bilinear_filtering: false, // Use nearest-neighbor for pixel-perfect rendering
             blur_amount: 0.0,          // No blur by default
+            light_config: LightConfig::default(), // Use default Minecraft-style lighting
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_light_direction_normalized() {
+        let config = LightConfig::default();
+        let length = config.light_direction.length();
+        assert!((length - 1.0).abs() < 0.0001, "Light direction should be normalized");
+    }
+
+    #[test]
+    fn test_lighting_coefficients_valid() {
+        let config = LightConfig::default();
+        assert_eq!(config.ambient, 0.85, "Default ambient should be 0.85");
+        assert_eq!(config.diffuse, 0.5, "Default diffuse should be 0.5");
+        assert!(config.ambient >= 0.0 && config.ambient <= 1.0, "Ambient should be in [0, 1]");
+        assert!(config.diffuse >= 0.0 && config.diffuse <= 1.0, "Diffuse should be in [0, 1]");
+    }
+
+    #[test]
+    fn test_custom_light_config() {
+        let custom = LightConfig {
+            enabled: false,
+            light_direction: Vec3::new(1.0, 0.0, 0.0).normalize(),
+            ambient: 0.3,
+            diffuse: 0.7,
+        };
+
+        assert!(!custom.enabled);
+        assert_eq!(custom.ambient, 0.3);
+        assert_eq!(custom.diffuse, 0.7);
     }
 }
