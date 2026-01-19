@@ -168,9 +168,16 @@ fn load_and_attach_cosmetic(
                             // The Face cosmetic has a detached face that needs repositioning
                             if is_face && child.name == "Face" {
                                 local_pos.y += 20.0; // Correct for detachment offset
-                                local_pos.z += 0.1; // Prevent Z-fighting/border bleed
+                                local_pos.z += 1.0; // Position face just behind eyes (eyes at ~13.5, face base at 12)
                             }
-                            // Note: Eyes, Eyebrows, and Mouths use attachment points and don't need Y adjustment
+                            // Specifically move the eyes back in the head by a little bit.
+                            if child.name.contains("Eye-Background") {
+                                local_pos.z -= 0.7;
+                            }
+                            if child.name.contains("Eye") && !child.name.contains("Background") {
+                                // Push it forward a little to not clip with the background
+                                local_pos.z += 0.00001;
+                            }
 
                             let local_rot = crate::math::quat_from_blockymodel(child.orientation);
                             let local_transform =
@@ -288,6 +295,20 @@ fn main() {
             } else {
                 add_single_shape_tinted(node, name, &mut faces, &mut shapes);
             }
+        }
+    }
+
+    // Filter out Head front face when Face cosmetic is present to prevent z-fighting
+    // Keep all other Head faces (sides, top, back) for proper head rendering
+    if let Some(ref config) = skin_config {
+        if config.skin.face.is_some() {
+            faces.retain(|(face, _, _, node_name, _, _)| {
+                if let Some(name) = node_name {
+                    !(name == "Head" && face.texture_face == "front")
+                } else {
+                    true
+                }
+            });
         }
     }
 
