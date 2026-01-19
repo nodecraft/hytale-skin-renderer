@@ -42,7 +42,7 @@ impl Texture {
     }
 
     /// Sample a pixel at UV coordinates (0.0 to 1.0 range)
-    /// 
+    ///
     /// Uses nearest-neighbor sampling with rounding for pixel-perfect rendering.
     /// This ensures clean, sharp lines without smoothing artifacts.
     pub fn sample_uv(&self, u: f32, v: f32) -> Rgba<u8> {
@@ -92,9 +92,7 @@ impl Texture {
 
         // All pixels have similar alpha - safe to use bilinear interpolation
         // Use simple RGB interpolation with alpha handling
-        let lerp = |a: u8, b: u8, t: f32| -> u8 {
-            ((a as f32 * (1.0 - t)) + (b as f32 * t)) as u8
-        };
+        let lerp = |a: u8, b: u8, t: f32| -> u8 { ((a as f32 * (1.0 - t)) + (b as f32 * t)) as u8 };
 
         let lerp_rgba = |a: Rgba<u8>, b: Rgba<u8>, t: f32| -> Rgba<u8> {
             Rgba([
@@ -239,12 +237,14 @@ impl TintGradient {
     /// Uses precise integer math for cleaner, more defined lines.
     pub fn lookup_u8(&self, grey: u8) -> Rgba<u8> {
         let mut effective_grey = if self.inverted { 255 - grey } else { grey };
-        
+
         // Apply brightness adjustment with precise clamping
         if self.brightness != 1.0 {
-            effective_grey = ((effective_grey as f32 * self.brightness).round().clamp(0.0, 255.0)) as u8;
+            effective_grey = ((effective_grey as f32 * self.brightness)
+                .round()
+                .clamp(0.0, 255.0)) as u8;
         }
-        
+
         // Convert to normalized float for lookup (preserves precision)
         self.lookup(effective_grey as f32 / 255.0)
     }

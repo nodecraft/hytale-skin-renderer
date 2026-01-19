@@ -784,7 +784,30 @@ fn render_triangle_tinted(
                                     Some(&tc.skin)
                                 };
 
-                                let raw_pixel = if config.bilinear_filtering {
+                                // Calculate raw pixel:
+                                // If blending thigh top, sample from Pelvis underwear texture region to get fabric noise
+                                // Otherwise sample from thigh location (which is flat skin)
+                                let raw_pixel = if is_top && config.bilinear_filtering {
+                                    // Use bilinear sampling from Pelvis region
+                                    // Map thigh X (tex_u) to Pelvis X (start 24) using modulo to wrap
+                                    // Map thigh Y (abs_v) to Pelvis Y (start 115) relative to top edge (77)
+                                    let pelvis_u_abs = 24.0 + (tex_u % 24.0);
+                                    let pelvis_v_abs = 115.0 + (abs_v - 77.0);
+
+                                    let (w, h) = texture.dimensions();
+                                    texture.sample_uv_bilinear(
+                                        pelvis_u_abs / w as f32,
+                                        pelvis_v_abs / h as f32,
+                                    )
+                                } else if is_top {
+                                    // Use nearest sampling from Pelvis region
+                                    let pelvis_u_abs = 24.0 + (tex_u % 24.0);
+                                    let pelvis_v_abs = 115.0 + (abs_v - 77.0);
+
+                                    let (w, h) = texture.dimensions();
+                                    texture
+                                        .sample_uv(pelvis_u_abs / w as f32, pelvis_v_abs / h as f32)
+                                } else if config.bilinear_filtering {
                                     sample_face_texture_bilinear(
                                         texture,
                                         uv_face,
@@ -804,24 +827,11 @@ fn render_triangle_tinted(
                                     )
                                 };
 
-                                // Darken the pixel if applying underwear tint to thigh
-                                // This matches the dark underwear fabric brightness against the light skin
-                                let pixel_to_tint = if is_top {
-                                    let factor = 0.3;
-                                    image::Rgba([
-                                        (raw_pixel[0] as f32 * factor) as u8,
-                                        (raw_pixel[1] as f32 * factor) as u8,
-                                        (raw_pixel[2] as f32 * factor) as u8,
-                                        raw_pixel[3],
-                                    ])
+                                // Apply tint directly (no darkening needed as we use the dark underwear texture)
+                                if let Some(selected_gradient) = selected_tint {
+                                    apply_tint(raw_pixel, selected_gradient)
                                 } else {
                                     raw_pixel
-                                };
-
-                                if let Some(selected_gradient) = selected_tint {
-                                    apply_tint(pixel_to_tint, selected_gradient)
-                                } else {
-                                    pixel_to_tint
                                 }
                             } else {
                                 // Standard single tint for other nodes (or Pelvis if threshold is 0)
