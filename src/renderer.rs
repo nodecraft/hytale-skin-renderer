@@ -6,7 +6,7 @@ use crate::geometry::Face;
 use crate::models::Vector3;
 use crate::texture::{
     apply_tint, sample_face_texture, sample_face_texture_bilinear, sample_face_texture_tinted,
-    sample_face_texture_tinted_bilinear, Texture, TintGradient,
+    sample_face_texture_tinted_bilinear, transform_uv_coords, Texture, TintGradient,
 };
 use image::RgbaImage;
 
@@ -756,6 +756,54 @@ fn render_triangle_tinted(
                                 };
 
                                 // Apply selected tint to the already-sampled pixel
+                                if let Some(selected_gradient) = selected_tint {
+                                    apply_tint(raw_pixel, selected_gradient)
+                                } else {
+                                    raw_pixel
+                                }
+                            } else if (name == "R-Thigh" || name == "L-Thigh")
+                                && tc.luminance_threshold > 0.0
+                            {
+                                // Thigh blending: Tint top pixels to match underwear for seamless transition
+
+                                // Calculate absolute texture coordinates to check vertical position
+                                let (_, abs_v) = transform_uv_coords(
+                                    uv_face,
+                                    face_width,
+                                    face_height,
+                                    tex_u,
+                                    tex_v,
+                                );
+
+                                // Top of thigh side faces start at V=77. Blend top 3 pixels.
+                                let is_top = abs_v >= 77.0 && abs_v < 80.0;
+
+                                let selected_tint = if is_top {
+                                    tc.underwear.as_ref()
+                                } else {
+                                    Some(&tc.skin)
+                                };
+
+                                let raw_pixel = if config.bilinear_filtering {
+                                    sample_face_texture_bilinear(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                } else {
+                                    sample_face_texture(
+                                        texture,
+                                        uv_face,
+                                        face_width,
+                                        face_height,
+                                        tex_u,
+                                        tex_v,
+                                    )
+                                };
+
                                 if let Some(selected_gradient) = selected_tint {
                                     apply_tint(raw_pixel, selected_gradient)
                                 } else {
