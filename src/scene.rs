@@ -626,6 +626,55 @@ mod tests {
     }
 
     #[test]
+    fn test_parent_shape_offset_affects_child() {
+        let json = r#"
+        {
+            "nodes": [
+                {
+                    "id": "1",
+                    "name": "Parent",
+                    "position": {"x": 0, "y": 0, "z": 0},
+                    "orientation": {"x": 0, "y": 0, "z": 0, "w": 1},
+                    "shape": {
+                        "type": "box",
+                        "offset": {"x": 10, "y": 20, "z": 30},
+                        "settings": {"size": {"x": 1, "y": 1, "z": 1}},
+                        "textureLayout": {},
+                        "visible": true,
+                        "doubleSided": false,
+                        "shadingMode": "flat"
+                    },
+                    "children": [
+                        {
+                            "id": "2",
+                            "name": "Child",
+                            "position": {"x": 5, "y": 0, "z": 0},
+                            "orientation": {"x": 0, "y": 0, "z": 0, "w": 1},
+                            "children": []
+                        }
+                    ]
+                }
+            ]
+        }
+        "#;
+
+        let model = parse_blockymodel(json).unwrap();
+        let scene = SceneGraph::from_blockymodel(&model).unwrap();
+
+        let parent = &scene.nodes[0];
+        let child = &parent.children[0];
+
+        let origin = Vector3::zero();
+        let child_pos = crate::math::transform_point(child.transform, origin);
+
+        // Child is at (5, 0, 0) relative to Parent SHAPE center (which is 10, 20, 30)
+        // So child world pos should be (10+5, 20+0, 30+0) = (15, 20, 30)
+        assert!((child_pos.x - 15.0).abs() < 0.1, "Expected x=15.0, got {}", child_pos.x);
+        assert!((child_pos.y - 20.0).abs() < 0.1, "Expected y=20.0, got {}", child_pos.y);
+        assert!((child_pos.z - 30.0).abs() < 0.1, "Expected z=30.0, got {}", child_pos.z);
+    }
+
+    #[test]
     fn test_offset_transformations() {
         let json = r#"
         {

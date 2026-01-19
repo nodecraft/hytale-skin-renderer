@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 use std::sync::Arc;
+use hytale_skin_renderer::cosmetics::CosmeticDefinition;
 
 /// Extended face tuple that includes node name for tint mapping and specific texture/tint
 type TintedFace = (
@@ -15,41 +16,39 @@ type TintedFace = (
     Option<Arc<texture::TintGradient>>,
 );
 
-#[derive(serde::Deserialize, Debug, Clone)]
-struct CosmeticDefinition {
-    #[serde(rename = "Id")]
-    id: String,
-    #[serde(rename = "Model")]
-    model: String,
-    #[serde(rename = "GreyscaleTexture")]
-    texture: String,
-    #[serde(rename = "GradientSet")]
-    gradient_set: Option<String>,
+struct FullCosmeticRegistry {
+    faces: HashMap<String, CosmeticDefinition>,
+    eyes: HashMap<String, CosmeticDefinition>,
+    eyebrows: HashMap<String, CosmeticDefinition>,
+    mouths: HashMap<String, CosmeticDefinition>,
+    ears: HashMap<String, CosmeticDefinition>,
+    haircuts: HashMap<String, CosmeticDefinition>,
+    facial_hair: HashMap<String, CosmeticDefinition>,
 }
 
-type CosmeticRegistry = HashMap<String, CosmeticDefinition>;
-
-fn load_cosmetic_registry() -> CosmeticRegistry {
-    let mut registry = HashMap::new();
-    let files = [
-        "assets/Cosmetics/CharacterCreator/Faces.json",
-        "assets/Cosmetics/CharacterCreator/Eyes.json",
-        "assets/Cosmetics/CharacterCreator/Eyebrows.json",
-        "assets/Cosmetics/CharacterCreator/Mouths.json",
-        "assets/Cosmetics/CharacterCreator/Ears.json",
-    ];
-
-    for path in files {
+fn load_full_registry() -> FullCosmeticRegistry {
+    fn load_file(path: &str) -> HashMap<String, CosmeticDefinition> {
+        let mut map = HashMap::new();
         if let Ok(file) = File::open(path) {
             let reader = BufReader::new(file);
             if let Ok(cosmetics) = serde_json::from_reader::<_, Vec<CosmeticDefinition>>(reader) {
                 for cosmetic in cosmetics {
-                    registry.insert(cosmetic.id.clone(), cosmetic);
+                    map.insert(cosmetic.id.clone(), cosmetic);
                 }
             }
         }
+        map
     }
-    registry
+
+    FullCosmeticRegistry {
+        faces: load_file("assets/Cosmetics/CharacterCreator/Faces.json"),
+        eyes: load_file("assets/Cosmetics/CharacterCreator/Eyes.json"),
+        eyebrows: load_file("assets/Cosmetics/CharacterCreator/Eyebrows.json"),
+        mouths: load_file("assets/Cosmetics/CharacterCreator/Mouths.json"),
+        ears: load_file("assets/Cosmetics/CharacterCreator/Ears.json"),
+        haircuts: load_file("assets/Cosmetics/CharacterCreator/Haircuts.json"),
+        facial_hair: load_file("assets/Cosmetics/CharacterCreator/FacialHair.json"),
+    }
 }
 
 fn find_node_by_name<'a>(
@@ -126,21 +125,41 @@ fn add_single_shape_tinted(
     }
 }
 
+/// Check if a cosmetic ID is valid (not null, not empty)
+fn is_valid_cosmetic_id(id: &str) -> bool {
+    !id.is_empty() && id != "null"
+}
+
 fn load_and_attach_cosmetic(
     cosmetic_id: &str,
-    registry: &CosmeticRegistry,
+    registry: &HashMap<String, CosmeticDefinition>,
     scene: &scene::SceneGraph,
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
 ) {
     if let Some(def) = registry.get(cosmetic_id) {
-        println!("Loading cosmetic: {} (model: {})", cosmetic_id, def.model);
-        let model_path = Path::new("assets/Common").join(&def.model);
+        let model_path_str = match &def.model {
+            Some(m) => m,
+            None => {
+                println!("  Cosmetic {} has no base model, skipping base attachment", cosmetic_id);
+                return;
+            }
+        };
+        let texture_path_str = match &def.greyscale_texture {
+            Some(t) => t,
+            None => {
+                println!("  Cosmetic {} has no base texture, skipping base attachment", cosmetic_id);
+                return;
+            }
+        };
+
+        println!("Loading cosmetic: {} (model: {})", cosmetic_id, model_path_str);
+        let model_path = Path::new("assets/Common").join(model_path_str);
 
         if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
             println!("  Found model file, attaching to scene...");
-            let texture_path = Path::new("assets/Common").join(&def.texture);
+            let texture_path = Path::new("assets/Common").join(texture_path_str);
             let texture = texture::Texture::from_file(&texture_path)
                 .ok()
                 .map(Arc::new);
@@ -155,6 +174,14 @@ fn load_and_attach_cosmetic(
             for root_node in &model.nodes {
                 if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
                     println!("    Attaching node {} to anchor {}", root_node.name, anchor_node.name);
+                    
+                    let anchor_offset = if let Some(ref s) = anchor_node.shape {
+                        glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                    } else {
+                        glam::Vec3::ZERO
+                    };
+                    let initial_parent_transform = anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
+
                     // Recursive function to process children
                     fn process_children(
                         children: &[models::Node],
@@ -167,23 +194,7 @@ fn load_and_attach_cosmetic(
                         is_face: bool,
                     ) {
                         for child in children {
-                            let mut local_pos = crate::math::vec3_from_blockymodel(child.position);
-
-                            // Alignment Heuristics for Face cosmetic only
-                            // The Face cosmetic has a detached face that needs repositioning
-                            if is_face && child.name == "Face" {
-                                local_pos.y += 20.0; // Correct for detachment offset
-                                local_pos.z += 1.0; // Position face just behind eyes (eyes at ~13.5, face base at 12)
-                            }
-                            // Specifically move the eyes back in the head by a little bit.
-                            if child.name.contains("Eye-Background") {
-                                local_pos.z -= 0.7;
-                            }
-                            if child.name.contains("Eye") && !child.name.contains("Background") {
-                                // Push it forward a little to not clip with the background
-                                local_pos.z += 0.00001;
-                            }
-
+                            let local_pos = crate::math::vec3_from_blockymodel(child.position);
                             let local_rot = crate::math::quat_from_blockymodel(child.orientation);
                             let local_transform =
                                 glam::Mat4::from_rotation_translation(local_rot, local_pos);
@@ -217,9 +228,16 @@ fn load_and_attach_cosmetic(
                                 }
                             }
 
+                            let child_offset = if let Some(ref s) = child.shape {
+                                glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                            } else {
+                                glam::Vec3::ZERO
+                            };
+                            let child_parent_transform = world_transform * glam::Mat4::from_translation(child_offset);
+
                             process_children(
                                 &child.children,
-                                world_transform,
+                                child_parent_transform,
                                 faces,
                                 shapes,
                                 texture,
@@ -233,7 +251,7 @@ fn load_and_attach_cosmetic(
                     // Process children of the root snapping node
                     process_children(
                         &root_node.children,
-                        anchor_node.transform,
+                        initial_parent_transform,
                         faces,
                         shapes,
                         &texture,
@@ -251,11 +269,46 @@ fn load_and_attach_cosmetic(
     }
 }
 
+fn attach_variant(
+    def: &CosmeticDefinition,
+    variant_id: &str,
+    _registry: &HashMap<String, CosmeticDefinition>,
+    scene: &scene::SceneGraph,
+    faces: &mut Vec<TintedFace>,
+    shapes: &mut Vec<models::Shape>,
+    tint_config: &renderer::TintConfig,
+) {
+    if let Some(variants) = &def.variants {
+        if let Some(variant) = variants.get(variant_id) {
+            println!("Applying variant: {} to cosmetic: {}", variant_id, def.id);
+            let mut variant_def = def.clone();
+            variant_def.model = Some(variant.model.clone());
+            variant_def.greyscale_texture = Some(variant.greyscale_texture.clone());
+            
+            let vid = variant_def.id.clone();
+            let mut temp_registry = HashMap::new();
+            temp_registry.insert(vid.clone(), variant_def);
+            
+            load_and_attach_cosmetic(&vid, &temp_registry, scene, faces, shapes, tint_config);
+        }
+    }
+}
+
 fn main() {
     let model_path = Path::new("assets/Common/Characters/Player.blockymodel");
     let anim_path = Path::new("assets/Common/Characters/Animations/Default/Idle.blockyanim");
 
-    let cosmetic_registry = load_cosmetic_registry();
+    let full_registry = load_full_registry();
+    
+    // Load hair fallbacks
+    let fallbacks_path = Path::new("assets/Cosmetics/CharacterCreator/HaircutFallbacks.json");
+    let fallbacks: HashMap<String, String> = if let Ok(file) = File::open(fallbacks_path) {
+        let reader = BufReader::new(file);
+        serde_json::from_reader(reader).unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+
     let model =
         models::parse_blockymodel_from_file(model_path).expect("Failed to load blockymodel");
     let animation =
@@ -326,7 +379,7 @@ fn main() {
         if let Some(ref id) = config.skin.face {
             load_and_attach_cosmetic(
                 id,
-                &cosmetic_registry,
+                &full_registry.faces,
                 &scene,
                 &mut faces,
                 &mut shapes,
@@ -336,7 +389,7 @@ fn main() {
         if let Some(ref fid) = config.skin.eyes {
             load_and_attach_cosmetic(
                 fid.split('.').next().unwrap(),
-                &cosmetic_registry,
+                &full_registry.eyes,
                 &scene,
                 &mut faces,
                 &mut shapes,
@@ -346,32 +399,80 @@ fn main() {
         if let Some(ref fid) = config.skin.eyebrows {
             load_and_attach_cosmetic(
                 fid.split('.').next().unwrap(),
-                &cosmetic_registry,
+                &full_registry.eyebrows,
                 &scene,
                 &mut faces,
                 &mut shapes,
                 &tint_config,
             );
         }
-        if let Some(ref fid) = config.skin.mouth {
+        if let Some(ref id_full) = config.skin.mouth {
             load_and_attach_cosmetic(
-                fid.split('.').next().unwrap(),
-                &cosmetic_registry,
+                id_full.split('.').next().unwrap(),
+                &full_registry.mouths,
                 &scene,
                 &mut faces,
                 &mut shapes,
                 &tint_config,
             );
+        }
+        if let Some(ref id_full) = config.skin.facial_hair {
+            let cosmetic_id = id_full.split('.').next().unwrap();
+            if is_valid_cosmetic_id(cosmetic_id) {
+                println!("Attaching facial hair: {}", cosmetic_id);
+                load_and_attach_cosmetic(
+                    cosmetic_id,
+                    &full_registry.facial_hair,
+                    &scene,
+                    &mut faces,
+                    &mut shapes,
+                    &tint_config,
+                );
+            }
         }
         if let Some(ref id) = config.skin.ears {
             load_and_attach_cosmetic(
                 id,
-                &cosmetic_registry,
+                &full_registry.ears,
                 &scene,
                 &mut faces,
                 &mut shapes,
                 &tint_config,
             );
+        }
+
+        // Handle haircut
+        if let Some(ref haircut_str) = config.skin.haircut {
+            let mut parts = haircut_str.split('.');
+            let haircut_id = parts.next().unwrap();
+            let variant_or_color = parts.next();
+            
+            if let Some(def) = full_registry.haircuts.get(haircut_id) {
+                // 1. Check for generic fallback
+                if def.requires_generic_haircut.unwrap_or(false) {
+                    if let Some(hair_type) = &def.hair_type {
+                        if let Some(fallback_id) = fallbacks.get(hair_type) {
+                            println!("Attaching generic hair fallback: {}", fallback_id);
+                            load_and_attach_cosmetic(fallback_id, &full_registry.haircuts, &scene, &mut faces, &mut shapes, &tint_config);
+                        }
+                    }
+                }
+
+                // 2. Attach main haircut or variant
+                let mut attached = false;
+                if let Some(v_id) = variant_or_color {
+                    if let Some(variants) = &def.variants {
+                        if variants.contains_key(v_id) {
+                            attach_variant(def, v_id, &full_registry.haircuts, &scene, &mut faces, &mut shapes, &tint_config);
+                            attached = true;
+                        }
+                    }
+                }
+                
+                if !attached {
+                    load_and_attach_cosmetic(haircut_id, &full_registry.haircuts, &scene, &mut faces, &mut shapes, &tint_config);
+                }
+            }
         }
     }
 
@@ -385,6 +486,6 @@ fn main() {
         160.0,
     );
     let image =
-        renderer::render_scene_tinted(&faces, &texture, &camera, 512, 512, &tint_config).unwrap();
+        renderer::render_scene_tinted(&faces, &texture, &camera, 1024, 1024, &tint_config).unwrap();
     output::export_png(&image, Path::new("pelvis_legs_render.png")).unwrap();
 }

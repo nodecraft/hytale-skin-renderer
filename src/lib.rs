@@ -4,6 +4,7 @@
 
 pub mod animation;
 pub mod camera;
+pub mod cosmetics;
 pub mod error;
 pub mod geometry;
 pub mod math;

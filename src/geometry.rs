@@ -251,14 +251,21 @@ fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
     )];
 
     if shape.double_sided {
-        let mut reversed_vertices = vertices.clone();
+        let normal_vec_transformed = faces[0].vertices[0].normal;
+        let mut reversed_vertices = faces[0].vertices.clone();
         reversed_vertices.reverse();
-        faces.push(create_face(
-            &reversed_vertices,
-            -normal_vec,
-            face_name,
-            final_transform,
-        ));
+        let reversed_normal = -normal_vec_transformed;
+        faces.push(Face {
+            vertices: reversed_vertices
+                .iter()
+                .map(|v| Vertex {
+                    position: v.position,
+                    normal: reversed_normal,
+                    uv: v.uv,
+                })
+                .collect(),
+            texture_face: face_name.to_string(),
+        });
     }
 
     faces
