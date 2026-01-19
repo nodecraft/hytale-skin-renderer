@@ -156,9 +156,14 @@ pub(crate) fn render_triangle_tinted(
                                 };
 
                                 // When blending thigh top, sample from Pelvis underwear texture region for fabric noise
+                                // Use safe UV coordinates that stay within the valid underwear texture region
+                                // to avoid sampling edge/boundary pixels that may be lighter
                                 let raw_pixel = if is_top {
-                                    let pelvis_u_abs = 24.0 + (tex_u % 24.0);
-                                    let pelvis_v_abs = 115.0 + (abs_v - 77.0);
+                                    // Clamp tex_u to [0, 1] and map to center of underwear texture region
+                                    // Add 0.5 pixel offset to sample from pixel centers, not edges
+                                    let pelvis_u_abs = 24.5 + (tex_u.clamp(0.0, 1.0) * 23.0);
+                                    // Clamp abs_v offset and add 0.5 to sample from pixel centers
+                                    let pelvis_v_abs = 115.5 + (abs_v - 77.0).clamp(0.0, 5.0);
                                     let (w, h) = texture.dimensions();
 
                                     if config.bilinear_filtering {
@@ -269,14 +274,7 @@ pub(crate) fn render_triangle_tinted(
                             tex_v,
                         )
                     } else {
-                        sample_face_texture(
-                            texture,
-                            uv_face,
-                            face_width,
-                            face_height,
-                            tex_u,
-                            tex_v,
-                        )
+                        sample_face_texture(texture, uv_face, face_width, face_height, tex_u, tex_v)
                     };
 
                     if pixel[3] > 0 {

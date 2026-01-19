@@ -3,6 +3,7 @@
 //! This module provides a complete rendering pipeline for converting 3D geometry
 //! into 2D images with proper depth handling, texture mapping, and tinting support.
 
+mod clip;
 mod config;
 mod debug;
 mod face;
@@ -199,6 +200,9 @@ fn render_scene_internal(
         std::collections::HashMap::new();
     let mut next_part_index = 0usize;
 
+    // Get view-projection matrix once for all faces
+    let vp_matrix = camera.view_projection_matrix(output_width, output_height);
+
     for (face, _transform, shape, node_name, specific_texture, specific_tint) in faces {
         // Determine part index based on shape pointer (each unique shape = different body part)
         let part_index = if let Some(ref s) = shape {
@@ -211,39 +215,97 @@ fn render_scene_internal(
         } else {
             0
         };
-        let mut screen_vertices = Vec::new();
-        let mut all_visible = true;
 
-        for vertex in &face.vertices {
-            let world_pos = Vector3 {
-                x: vertex.position.x,
-                y: vertex.position.y,
-                z: vertex.position.z,
-            };
+        // Clip face to frustum (returns clipped vertices in clip space)
+        if let Some(clipped_vertices) = clip::clip_face_to_frustum(face, &vp_matrix) {
+            // Project clipped vertices to screen space
+            let mut screen_vertices = Vec::new();
+            let mut face_vertices_world = Vec::new();
 
-            if let Some((x, y, _clip_depth)) =
-                camera.project_point(world_pos, output_width, output_height)
-            {
-                // Use view-space depth for more accurate sorting (avoids precision issues with clip-space)
-                let view_depth = camera.calculate_depth(world_pos);
-                screen_vertices.push((x, y, view_depth));
-            } else {
-                all_visible = false;
-                break;
+            for clip_vertex in &clipped_vertices {
+                // Perform perspective divide
+                let ndc = glam::Vec3::new(
+                    clip_vertex.clip_pos.x / clip_vertex.clip_pos.w,
+                    clip_vertex.clip_pos.y / clip_vertex.clip_pos.w,
+                    clip_vertex.clip_pos.z / clip_vertex.clip_pos.w,
+                );
+
+                // Convert to screen space
+                let screen_x = (ndc.x + 1.0) * 0.5 * output_width as f32;
+                let screen_y = (1.0 - ndc.y) * 0.5 * output_height as f32;
+
+                // Calculate view-space depth for z-buffer
+                let world_pos_vec3 = Vector3 {
+                    x: clip_vertex.world_pos.x,
+                    y: clip_vertex.world_pos.y,
+                    z: clip_vertex.world_pos.z,
+                };
+                let view_depth = camera.calculate_depth(world_pos_vec3);
+
+                screen_vertices.push((screen_x, screen_y, view_depth));
+
+                // Rebuild face vertex list for rendering
+                face_vertices_world.push(crate::geometry::Vertex {
+                    position: clip_vertex.world_pos,
+                    normal: glam::Vec3::ZERO, // Not used in rendering
+                    uv: clip_vertex.uv,
+                });
             }
-        }
 
-        if all_visible && screen_vertices.len() == face.vertices.len() {
-            render_faces.push(RenderFace {
-                screen_vertices,
-                texture_face: face.texture_face.clone(),
-                face_data: face.clone(),
-                shape: shape.clone(),
-                part_index,
-                node_name: node_name.clone(),
-                texture: specific_texture.clone(),
-                tint_gradient: specific_tint.clone(),
-            });
+            // Only render if we have at least 3 vertices (triangle)
+            if screen_vertices.len() >= 3 {
+                // Backface culling (skip for double-sided shapes)
+                let is_double_sided = shape.as_ref().map_or(false, |s| s.double_sided);
+
+                if !is_double_sided {
+                    // Check if winding is flipped due to negative stretch
+                    // Odd number of negative axes = flipped winding
+                    let winding_flipped = shape.as_ref().map_or(false, |s| {
+                        let neg_count = [s.stretch.x < 0.0, s.stretch.y < 0.0, s.stretch.z < 0.0]
+                            .iter()
+                            .filter(|&&b| b)
+                            .count();
+                        neg_count % 2 == 1 // Odd count = flipped
+                    });
+
+                    let (x0, y0, _) = screen_vertices[0];
+                    let (x1, y1, _) = screen_vertices[1];
+                    let (x2, y2, _) = screen_vertices[2];
+
+                    // Signed area via cross product (2D)
+                    // Note: Screen Y points down (1.0 - ndc.y), so winding is reversed:
+                    // Positive signed area = CW = back-facing (cull)
+                    // Negative signed area = CCW = front-facing (keep)
+                    let signed_area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+
+                    // If winding is flipped by negative stretch, invert the check
+                    let is_backfacing = if winding_flipped {
+                        signed_area < 0.0 // Flipped: negative = back-facing
+                    } else {
+                        signed_area > 0.0 // Normal: positive = back-facing
+                    };
+
+                    if is_backfacing {
+                        continue; // Skip back-facing triangle
+                    }
+                }
+
+                let clipped_face = Face {
+                    vertices: face_vertices_world,
+                    texture_face: face.texture_face.clone(),
+                };
+
+                render_faces.push(RenderFace {
+                    screen_vertices,
+                    texture_face: face.texture_face.clone(),
+                    face_data: clipped_face,
+                    shape: shape.clone(),
+                    part_index,
+                    node_name: node_name.clone(),
+                    texture: specific_texture.clone(),
+                    tint_gradient: specific_tint.clone(),
+                });
+            }
         }
     }
 

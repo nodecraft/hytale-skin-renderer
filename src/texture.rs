@@ -41,11 +41,27 @@ impl Texture {
         (self.width, self.height)
     }
 
+    /// Sample a pixel directly using absolute pixel coordinates
+    /// This avoids precision loss from UV normalization
+    pub fn sample_pixel(&self, x: f32, y: f32) -> Rgba<u8> {
+        // Use floor() to get the pixel index, clamped to valid range
+        let px = (x.floor() as i32).clamp(0, self.width as i32 - 1) as u32;
+        let py = (y.floor() as i32).clamp(0, self.height as i32 - 1) as u32;
+        self.image.get_pixel(px, py).clone()
+    }
+
     /// Sample a pixel at UV coordinates (0.0 to 1.0 range)
     pub fn sample_uv(&self, u: f32, v: f32) -> Rgba<u8> {
-        let x = (u * self.width as f32 + 0.5).clamp(0.0, (self.width - 1) as f32) as u32;
-        let y = (v * self.height as f32 + 0.5).clamp(0.0, (self.height - 1) as f32) as u32;
-        self.image.get_pixel(x, y)
+        // Clamp UV to valid range first, then convert to pixel coordinates
+        let u_clamped = u.clamp(0.0, 1.0);
+        let v_clamped = v.clamp(0.0, 1.0);
+
+        // Use (width - 1) as max to map [0,1] to [0, width-1]
+        let x = (u_clamped * (self.width - 1) as f32).round() as u32;
+        let y = (v_clamped * (self.height - 1) as f32).round() as u32;
+
+        self.image
+            .get_pixel(x.min(self.width - 1), y.min(self.height - 1))
     }
 
     /// Sample a pixel using bilinear filtering for smoother, softer appearance
@@ -247,31 +263,46 @@ fn apply_rotation(
     _size_y: f32,
     angle: UvAngle,
 ) -> (f32, f32) {
-    // Normalize coordinates relative to offset
+    // Calculate relative position from offset (before rotation was applied)
     let rel_u = u - offset.x;
     let rel_v = v - offset.y;
 
+    // The rotation describes how the texture region was rotated when authored.
+    // We need to reverse the rotation to find the correct texture coordinates.
+    //
+    // Based on Blockbench plugin behavior:
+    // - Angle 0: offset is top-left, region extends Right (+X) and Down (+Y)
+    // - Angle 90: offset is top-right, region extends Down (+Y) and Left (-X), axes swapped
+    // - Angle 180: offset is bottom-right, region extends Left (-X) and Up (-Y)
+    // - Angle 270: offset is bottom-left, region extends Up (-Y) and Right (+X), axes swapped
+    //
+    // For rotated UVs (90/270), the size dimensions are effectively swapped in the texture.
     match angle.as_degrees() {
-        0 => (u, v),
+        0 => {
+            // No rotation: offset is top-left
+            (u, v)
+        }
         90 => {
-            // Rotate 90 degrees: Region extends Left (-X) and Down (+Y)
-            // offset is Top-Right of the texture region
+            // Rotated 90 degrees CW: offset is top-right of texture region
+            // U maps to -V direction, V maps to +U direction in texture
+            // Texture region extends: Left (-X) by size_y, Down (+Y) by size_x
             let new_u = offset.x - rel_v;
             let new_v = offset.y + rel_u;
             (new_u, new_v)
         }
         180 => {
-            // Rotate 180 degrees: Region extends Left (-X) and Up (-Y)
-            // offset is Bottom-Right of the texture region
+            // Rotated 180 degrees: offset is bottom-right of texture region
+            // Both axes are inverted
             let new_u = offset.x - rel_u;
             let new_v = offset.y - rel_v;
             (new_u, new_v)
         }
         270 => {
-            // Rotate 270 degrees: Region extends Right (+X) and Up (-Y)
-            // offset is Bottom-Left of the texture region
+            // Rotated 270 degrees CW (= 90 CCW): offset is bottom-left of texture region
+            // U maps to +V direction, V maps to -U direction in texture
+            // Texture region extends: Right (+X) by size_y, Up (-Y) by size_x
             let new_u = offset.x + rel_v;
-            let new_v = offset.y - rel_u;
+            let new_v = offset.y - rel_u; // Correct: V goes up (decreasing)
             (new_u, new_v)
         }
         _ => (u, v), // Unknown angle, return unchanged
@@ -289,11 +320,8 @@ pub fn sample_face_texture(
 ) -> Rgba<u8> {
     let (tex_u, tex_v) = transform_uv_coords(face, size_x, size_y, u, v);
 
-    // Convert to 0-1 UV coordinates
-    let uv_u = tex_u / texture.width as f32;
-    let uv_v = tex_v / texture.height as f32;
-
-    texture.sample_uv(uv_u, uv_v)
+    // Use direct pixel sampling to avoid precision loss from UV normalization
+    texture.sample_pixel(tex_u, tex_v)
 }
 
 /// Sample texture for a face using bilinear filtering for smoother appearance
@@ -305,11 +333,17 @@ pub fn sample_face_texture_bilinear(
     u: f32,
     v: f32,
 ) -> Rgba<u8> {
-    let (tex_u, tex_v) = transform_uv_coords(face, size_x, size_y, u, v);
+    // Apply small epsilon inset to avoid sampling at exact boundaries
+    let epsilon = 0.001;
+    let u_safe = u.clamp(epsilon, 1.0 - epsilon);
+    let v_safe = v.clamp(epsilon, 1.0 - epsilon);
+
+    let (tex_u, tex_v) = transform_uv_coords(face, size_x, size_y, u_safe, v_safe);
 
     // Convert to 0-1 UV coordinates
-    let uv_u = tex_u / texture.width as f32;
-    let uv_v = tex_v / texture.height as f32;
+    let (width, height) = texture.dimensions();
+    let uv_u = tex_u / width as f32;
+    let uv_v = tex_v / height as f32;
 
     texture.sample_uv_bilinear(uv_u, uv_v)
 }
