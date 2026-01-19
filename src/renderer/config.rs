@@ -1,4 +1,6 @@
+use crate::skin::ResolvedTints;
 use crate::texture::TintGradient;
+use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct TintConfig {
     /// Tint for skin (body, head, hands, feet)
@@ -32,10 +34,6 @@ impl TintConfig {
             underwear: None,
         }
     }
-    pub fn with_underwear(mut self, underwear: TintGradient) -> Self {
-        self.underwear = Some(underwear.with_brightness(2.5)); // Needs to be brighter to match in-game
-        self
-    }
 
     /// Get the appropriate tint gradient for a body part based on its node name
     /// Returns None for parts that should not be tinted (e.g., eye backgrounds/sclera)
@@ -63,8 +61,30 @@ impl TintConfig {
             }
         }
 
+        // Anything ending in -Suit is underwear related
+        if node_name.ends_with("-Suit") {
+            if let Some(ref underwear) = self.underwear {
+                return Some(underwear);
+            }
+        }
+
         // Default to skin tint for everything else (body, head, hands, etc.)
         Some(&self.skin)
+    }
+
+    /// Apply optional tints from ResolvedTints to this config
+    /// This programmatically loads and assigns tints for eyes, hair, underwear, etc.
+    pub fn apply_resolved_tints(&mut self, resolved: &ResolvedTints) {
+        // Helper function to load an optional tint from a path
+        fn apply_optional_tint(path: &Option<PathBuf>, target: &mut Option<TintGradient>) {
+            if let Some(ref path) = path {
+                *target = TintGradient::from_file(path).ok();
+            }
+        }
+
+        apply_optional_tint(&resolved.eye_color, &mut self.eyes);
+        apply_optional_tint(&resolved.hair_color, &mut self.hair);
+        apply_optional_tint(&resolved.underwear_color, &mut self.underwear);
     }
 }
 

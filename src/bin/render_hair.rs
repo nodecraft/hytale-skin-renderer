@@ -173,12 +173,7 @@ fn main() {
 
     let skin_tint = texture::TintGradient::from_file(&tints.skin_tone).unwrap();
     let mut tint_config = renderer::TintConfig::with_skin(skin_tint);
-    if let Some(ref path) = tints.eye_color {
-        tint_config.eyes = texture::TintGradient::from_file(path).ok();
-    }
-    if let Some(ref path) = tints.hair_color {
-        tint_config.hair = texture::TintGradient::from_file(path).ok();
-    }
+    tint_config.apply_resolved_tints(&tints);
 
     let mut faces: Vec<TintedFace> = Vec::new();
 

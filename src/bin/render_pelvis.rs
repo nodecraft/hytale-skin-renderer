@@ -24,6 +24,7 @@ struct FullCosmeticRegistry {
     ears: HashMap<String, CosmeticDefinition>,
     haircuts: HashMap<String, CosmeticDefinition>,
     facial_hair: HashMap<String, CosmeticDefinition>,
+    underwear: HashMap<String, CosmeticDefinition>,
 }
 
 fn load_full_registry() -> FullCosmeticRegistry {
@@ -48,6 +49,7 @@ fn load_full_registry() -> FullCosmeticRegistry {
         ears: load_file("assets/Cosmetics/CharacterCreator/Ears.json"),
         haircuts: load_file("assets/Cosmetics/CharacterCreator/Haircuts.json"),
         facial_hair: load_file("assets/Cosmetics/CharacterCreator/FacialHair.json"),
+        underwear: load_file("assets/Cosmetics/CharacterCreator/Underwear.json"),
     }
 }
 
@@ -349,15 +351,7 @@ fn main() {
     let skin_tint =
         texture::TintGradient::from_file(&tints.skin_tone).expect("Failed to load skin tint");
     let mut tint_config = renderer::TintConfig::with_skin(skin_tint);
-    if let Some(ref path) = tints.eye_color {
-        tint_config.eyes = texture::TintGradient::from_file(path).ok();
-    }
-    if let Some(ref path) = tints.hair_color {
-        tint_config.hair = texture::TintGradient::from_file(path).ok();
-    }
-    if let Some(ref path) = tints.underwear_color {
-        tint_config = tint_config.with_underwear(texture::TintGradient::from_file(path).unwrap());
-    }
+    tint_config.apply_resolved_tints(&tints);
 
     let mut faces: Vec<TintedFace> = Vec::new();
     let mut shapes: Vec<models::Shape> = Vec::new();
@@ -509,6 +503,22 @@ fn main() {
                     );
                 }
             }
+        }
+
+        // Clothing
+        // Most clothing does Type.Tint
+        // So Bra.Blue means a Blue tint gradient is used on the Bra cosmetic for the underwear slot.
+        // Underwear
+        if let Some(ref id) = config.skin.underwear {
+            let type_id = id.split('.').next().unwrap();
+            load_and_attach_cosmetic(
+                type_id,
+                &full_registry.underwear,
+                &scene,
+                &mut faces,
+                &mut shapes,
+                &tint_config,
+            );
         }
     }
 
