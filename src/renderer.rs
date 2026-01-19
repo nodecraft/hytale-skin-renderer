@@ -9,9 +9,10 @@ use crate::texture::{
     sample_face_texture_tinted_bilinear, transform_uv_coords, Texture, TintGradient,
 };
 use image::RgbaImage;
+use std::sync::Arc;
 
 /// A renderable face with screen coordinates
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct RenderFace {
     screen_vertices: Vec<(f32, f32, f32)>, // (x, y, depth)
     texture_face: String,
@@ -19,6 +20,8 @@ struct RenderFace {
     shape: Option<crate::models::Shape>, // Store shape for texture layout access
     part_index: usize,                   // Index to differentiate body parts for debug colors
     node_name: Option<String>,           // Node name for tint mapping
+    texture: Option<Arc<Texture>>,       // Optional specific texture
+    tint_gradient: Option<Arc<TintGradient>>, // Optional specific tint gradient
 }
 
 /// Configuration for body part tinting
@@ -86,33 +89,40 @@ impl TintConfig {
     }
 
     /// Get the appropriate tint gradient for a body part based on its node name
-    pub fn get_tint_for_node(&self, node_name: &str) -> &TintGradient {
+    /// Returns None for parts that should not be tinted (e.g., eye backgrounds/sclera)
+    pub fn get_tint_for_node(&self, node_name: &str) -> Option<&TintGradient> {
         // Pelvis uses underwear tint (underwear is baked into the pelvis texture)
         if node_name == "Pelvis" {
             if let Some(ref underwear) = self.underwear {
-                return underwear;
+                return Some(underwear);
             }
         }
 
-        // Check for eye-related nodes
+        // Eye backgrounds/sclera should NOT be tinted - they stay white/greyscale
+        let lower_name = node_name.to_lowercase();
+        if lower_name.contains("background") || lower_name.contains("sclera") {
+            return None;
+        }
+
+        // Check for eye-related nodes (iris/pupil area)
         if node_name.contains("Eye")
             && !node_name.contains("Eyelid")
             && !node_name.contains("Eyebrow")
         {
             if let Some(ref eyes) = self.eyes {
-                return eyes;
+                return Some(eyes);
             }
         }
 
         // Check for hair-related nodes (eyebrows use hair color)
         if node_name.contains("Hair") || node_name.contains("Eyebrow") {
             if let Some(ref hair) = self.hair {
-                return hair;
+                return Some(hair);
             }
         }
 
         // Default to skin tint for everything else (body, head, hands, etc.)
-        &self.skin
+        Some(&self.skin)
     }
 }
 
@@ -158,6 +168,8 @@ pub fn render_scene_tinted(
         glam::Mat4,
         Option<crate::models::Shape>,
         Option<String>,
+        Option<Arc<Texture>>,
+        Option<Arc<TintGradient>>,
     )],
     texture: &Texture,
     camera: &Camera,
@@ -183,6 +195,8 @@ pub fn render_scene_tinted_with_config(
         glam::Mat4,
         Option<crate::models::Shape>,
         Option<String>,
+        Option<Arc<Texture>>,
+        Option<Arc<TintGradient>>,
     )],
     texture: &Texture,
     camera: &Camera,
@@ -251,9 +265,11 @@ pub fn render_scene_with_shape_debug(
         glam::Mat4,
         Option<crate::models::Shape>,
         Option<String>,
+        Option<Arc<Texture>>,
+        Option<Arc<TintGradient>>,
     )> = faces
         .iter()
-        .map(|(face, transform, shape)| (face.clone(), *transform, shape.clone(), None))
+        .map(|(face, transform, shape)| (face.clone(), *transform, shape.clone(), None, None, None))
         .collect();
     render_scene_internal(
         &faces_with_names,
@@ -277,6 +293,8 @@ fn render_scene_internal(
         glam::Mat4,
         Option<crate::models::Shape>,
         Option<String>,
+        Option<Arc<Texture>>,
+        Option<Arc<TintGradient>>,
     )],
     texture: &Texture,
     camera: &Camera,
@@ -300,7 +318,7 @@ fn render_scene_internal(
         std::collections::HashMap::new();
     let mut next_part_index = 0usize;
 
-    for (face, _transform, shape, node_name) in faces {
+    for (face, _transform, shape, node_name, specific_texture, specific_tint) in faces {
         // Determine part index based on shape pointer (each unique shape = different body part)
         let part_index = if let Some(ref s) = shape {
             let shape_ptr = s as *const _ as usize;
@@ -342,6 +360,8 @@ fn render_scene_internal(
                 shape: shape.clone(),
                 part_index,
                 node_name: node_name.clone(),
+                texture: specific_texture.clone(),
+                tint_gradient: specific_tint.clone(),
             });
         }
     }
@@ -521,20 +541,15 @@ fn render_face_to_image_tinted(
     tint_config: Option<&TintConfig>,
     config: RenderConfig,
 ) -> Result<()> {
-    if render_face.screen_vertices.len() < 3 {
-        return Ok(()); // Need at least 3 vertices for a triangle
-    }
-
     // Get texture face mapping from shape, or use default
     let uv_face = if let Some(s) = shape {
-        // Get the UV face for this texture face name (front, back, left, right, top, bottom)
         match render_face.texture_face.as_str() {
-            "front" => s.texture_layout.front,
-            "back" => s.texture_layout.back,
-            "left" => s.texture_layout.left,
-            "right" => s.texture_layout.right,
-            "top" => s.texture_layout.top,
-            "bottom" => s.texture_layout.bottom,
+            "front" => s.texture_layout.front.as_ref(),
+            "back" => s.texture_layout.back.as_ref(),
+            "left" => s.texture_layout.left.as_ref(),
+            "right" => s.texture_layout.right.as_ref(),
+            "top" => s.texture_layout.top.as_ref(),
+            "bottom" => s.texture_layout.bottom.as_ref(),
             _ => None,
         }
     } else {
@@ -542,17 +557,12 @@ fn render_face_to_image_tinted(
     };
 
     // Use the UV face from shape, or default if not found
-    let uv_face = uv_face.unwrap_or_else(|| crate::models::UvFace {
+    let uv_face = uv_face.unwrap_or_else(|| &crate::models::UvFace {
         offset: crate::models::UvOffset { x: 0.0, y: 0.0 },
         mirror: crate::models::UvMirror { x: false, y: false },
         angle: crate::models::UvAngle(0),
     });
 
-    // Calculate face size in pixels based on shape dimensions and face type
-    // Face size mapping:
-    // - front/back: size.x × size.y
-    // - left/right: size.z × size.y
-    // - top/bottom: size.x × size.z
     let (face_width, face_height) = if let Some(s) = shape {
         let size = s.settings.size.unwrap_or(Vector3 {
             x: 1.0,
@@ -569,7 +579,9 @@ fn render_face_to_image_tinted(
         (1.0, 1.0)
     };
 
-    // Render as triangles (quad = 2 triangles)
+    // Use specific texture if available
+    let texture = render_face.texture.as_deref().unwrap_or(texture);
+
     // Get vertex UVs from face_data
     let vertices = &render_face.screen_vertices;
     let face_uvs: Vec<(f32, f32)> = render_face
@@ -588,12 +600,13 @@ fn render_face_to_image_tinted(
             &[vertices[0], vertices[1], vertices[2]],
             &[face_uvs[0], face_uvs[1], face_uvs[2]],
             texture,
-            &uv_face,
+            uv_face,
             face_width,
             face_height,
             render_face.node_name.as_deref(),
             tint_config,
             config,
+            render_face.tint_gradient.as_deref(),
         )?;
         render_triangle_tinted(
             image,
@@ -602,12 +615,13 @@ fn render_face_to_image_tinted(
             &[vertices[0], vertices[2], vertices[3]],
             &[face_uvs[0], face_uvs[2], face_uvs[3]],
             texture,
-            &uv_face,
+            uv_face,
             face_width,
             face_height,
             render_face.node_name.as_deref(),
             tint_config,
             config,
+            render_face.tint_gradient.as_deref(),
         )?;
     } else if vertices.len() >= 3 && face_uvs.len() >= 3 {
         // Triangle or polygon: render first triangle
@@ -618,12 +632,13 @@ fn render_face_to_image_tinted(
             &[vertices[0], vertices[1], vertices[2]],
             &[face_uvs[0], face_uvs[1], face_uvs[2]],
             texture,
-            &uv_face,
+            uv_face,
             face_width,
             face_height,
             render_face.node_name.as_deref(),
             tint_config,
             config,
+            render_face.tint_gradient.as_deref(),
         )?;
     }
 
@@ -654,6 +669,7 @@ fn render_triangle(
         None,
         None,
         RenderConfig::default(),
+        None,
     )
 }
 
@@ -670,6 +686,7 @@ fn render_triangle_tinted(
     node_name: Option<&str>,
     tint_config: Option<&TintConfig>,
     config: RenderConfig,
+    specific_tint: Option<&TintGradient>,
 ) -> Result<()> {
     if vertices.len() != 3 || uvs.len() != 3 {
         return Ok(());
@@ -714,7 +731,30 @@ fn render_triangle_tinted(
 
                     // Sample texture with proper face size, optionally applying tint
                     // Use bilinear filtering if configured for smoother appearance
-                    let pixel = if let Some(tc) = tint_config {
+                    let pixel = if let Some(tint) = specific_tint {
+                        // Use specific tint gradient if provided
+                        if config.bilinear_filtering {
+                            sample_face_texture_tinted_bilinear(
+                                texture,
+                                uv_face,
+                                face_width,
+                                face_height,
+                                tex_u,
+                                tex_v,
+                                tint,
+                            )
+                        } else {
+                            sample_face_texture_tinted(
+                                texture,
+                                uv_face,
+                                face_width,
+                                face_height,
+                                tex_u,
+                                tex_v,
+                                tint,
+                            )
+                        }
+                    } else if let Some(tc) = tint_config {
                         // Check if we have a node name to determine tint
                         if let Some(name) = node_name {
                             if name == "Pelvis" && tc.luminance_threshold > 0.0 {
@@ -835,27 +875,50 @@ fn render_triangle_tinted(
                                 }
                             } else {
                                 // Standard single tint for other nodes (or Pelvis if threshold is 0)
-                                let gradient = tc.get_tint_for_node(name);
-                                if config.bilinear_filtering {
-                                    sample_face_texture_tinted_bilinear(
-                                        texture,
-                                        uv_face,
-                                        face_width,
-                                        face_height,
-                                        tex_u,
-                                        tex_v,
-                                        gradient,
-                                    )
+                                // get_tint_for_node returns None for parts that shouldn't be tinted (e.g., eye backgrounds)
+                                if let Some(gradient) = tc.get_tint_for_node(name) {
+                                    if config.bilinear_filtering {
+                                        sample_face_texture_tinted_bilinear(
+                                            texture,
+                                            uv_face,
+                                            face_width,
+                                            face_height,
+                                            tex_u,
+                                            tex_v,
+                                            gradient,
+                                        )
+                                    } else {
+                                        sample_face_texture_tinted(
+                                            texture,
+                                            uv_face,
+                                            face_width,
+                                            face_height,
+                                            tex_u,
+                                            tex_v,
+                                            gradient,
+                                        )
+                                    }
                                 } else {
-                                    sample_face_texture_tinted(
-                                        texture,
-                                        uv_face,
-                                        face_width,
-                                        face_height,
-                                        tex_u,
-                                        tex_v,
-                                        gradient,
-                                    )
+                                    // No tint for this node - sample without tinting
+                                    if config.bilinear_filtering {
+                                        sample_face_texture_bilinear(
+                                            texture,
+                                            uv_face,
+                                            face_width,
+                                            face_height,
+                                            tex_u,
+                                            tex_v,
+                                        )
+                                    } else {
+                                        sample_face_texture(
+                                            texture,
+                                            uv_face,
+                                            face_width,
+                                            face_height,
+                                            tex_u,
+                                            tex_v,
+                                        )
+                                    }
                                 }
                             }
                         } else {

@@ -1,15 +1,55 @@
-//! Test script to render body parts from Player.blockymodel with animation pose
-
 use hytale_skin_renderer::*;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
+use std::sync::Arc;
 
-/// Extended face tuple that includes node name for tint mapping
+/// Extended face tuple that includes node name for tint mapping and specific texture/tint
 type TintedFace = (
     geometry::Face,
     glam::Mat4,
     Option<models::Shape>,
     Option<String>,
+    Option<Arc<texture::Texture>>,
+    Option<Arc<texture::TintGradient>>,
 );
+
+#[derive(serde::Deserialize, Debug, Clone)]
+struct CosmeticDefinition {
+    #[serde(rename = "Id")]
+    id: String,
+    #[serde(rename = "Model")]
+    model: String,
+    #[serde(rename = "GreyscaleTexture")]
+    texture: String,
+    #[serde(rename = "GradientSet")]
+    gradient_set: Option<String>,
+}
+
+type CosmeticRegistry = HashMap<String, CosmeticDefinition>;
+
+fn load_cosmetic_registry() -> CosmeticRegistry {
+    let mut registry = HashMap::new();
+    let files = [
+        "assets/Cosmetics/CharacterCreator/Faces.json",
+        "assets/Cosmetics/CharacterCreator/Eyes.json",
+        "assets/Cosmetics/CharacterCreator/Eyebrows.json",
+        "assets/Cosmetics/CharacterCreator/Mouths.json",
+    ];
+
+    for path in files {
+        if let Ok(file) = File::open(path) {
+            let reader = BufReader::new(file);
+            if let Ok(cosmetics) = serde_json::from_reader::<_, Vec<CosmeticDefinition>>(reader) {
+                for cosmetic in cosmetics {
+                    registry.insert(cosmetic.id.clone(), cosmetic);
+                }
+            }
+        }
+    }
+    registry
+}
 
 fn find_node_by_name<'a>(
     nodes: &'a [scene::SceneNode],
@@ -30,19 +70,25 @@ fn collect_all_shapes_from_node_tinted(
     node: &scene::SceneNode,
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
-    depth: usize,
 ) {
+    // Filter out default lids if we are applying cosmetics (heuristic: cosmetics usually replace these)
+    let skip_nodes = ["L-Eyelid", "R-Eyelid", "L-Eyelid-Bot", "R-Eyelid-Bot"];
+    if skip_nodes.contains(&node.name.as_str()) {
+        return;
+    }
+
     if let Some(ref shape) = node.shape {
         if shape.visible {
             let geometry = geometry::generate_geometry(shape, node.transform);
 
             for face in geometry {
-                // Pass shape information along with face for texture layout and node name for tinting
                 faces.push((
                     face,
                     node.transform,
                     Some(shape.clone()),
                     Some(node.name.clone()),
+                    None,
+                    None,
                 ));
             }
             shapes.push(shape.clone());
@@ -51,7 +97,7 @@ fn collect_all_shapes_from_node_tinted(
 
     // Recursively collect from children
     for child in &node.children {
-        collect_all_shapes_from_node_tinted(child, faces, shapes, depth + 1);
+        collect_all_shapes_from_node_tinted(child, faces, shapes);
     }
 }
 
@@ -64,17 +110,126 @@ fn add_single_shape_tinted(
     if let Some(ref shape) = node.shape {
         if shape.visible {
             let geometry = geometry::generate_geometry(shape, node.transform);
-            let face_count = geometry.len();
             for face in geometry {
                 faces.push((
                     face,
                     node.transform,
                     Some(shape.clone()),
                     Some(name.to_string()),
+                    None,
+                    None,
                 ));
             }
             shapes.push(shape.clone());
-            println!("  Added {} faces from {} shape", face_count, name);
+        }
+    }
+}
+
+fn load_and_attach_cosmetic(
+    cosmetic_id: &str,
+    registry: &CosmeticRegistry,
+    scene: &scene::SceneGraph,
+    faces: &mut Vec<TintedFace>,
+    shapes: &mut Vec<models::Shape>,
+    tint_config: &renderer::TintConfig,
+) {
+    if let Some(def) = registry.get(cosmetic_id) {
+        let model_path = Path::new("assets/Common").join(&def.model);
+
+        if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
+            let texture_path = Path::new("assets/Common").join(&def.texture);
+            let texture = texture::Texture::from_file(&texture_path)
+                .ok()
+                .map(Arc::new);
+
+            let tint = match def.gradient_set.as_deref() {
+                Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
+                Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
+                Some("Eyes_Gradient") => tint_config.eyes.as_ref().map(|t| Arc::new(t.clone())),
+                _ => None,
+            };
+
+            for root_node in &model.nodes {
+                if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
+                    // Recursive function to process children
+                    fn process_children(
+                        children: &[models::Node],
+                        parent_transform: glam::Mat4,
+                        faces: &mut Vec<TintedFace>,
+                        shapes: &mut Vec<models::Shape>,
+                        texture: &Option<Arc<texture::Texture>>,
+                        tint: &Option<Arc<texture::TintGradient>>,
+                        is_face: bool,
+                    ) {
+                        for child in children {
+                            let mut local_pos = crate::math::vec3_from_blockymodel(child.position);
+
+                            // Alignment Heuristics for Face cosmetic only
+                            // The Face cosmetic has a detached face that needs repositioning
+                            if is_face && child.name == "Face" {
+                                local_pos.y += 20.0; // Correct for detachment offset
+                                local_pos.z += 0.1; // Prevent Z-fighting/border bleed
+                            }
+                            // Note: Eyes, Eyebrows, and Mouths use attachment points and don't need Y adjustment
+
+                            let local_rot = crate::math::quat_from_blockymodel(child.orientation);
+                            let local_transform =
+                                glam::Mat4::from_rotation_translation(local_rot, local_pos);
+                            let world_transform = parent_transform * local_transform;
+
+                            if let Some(ref shape) = child.shape {
+                                if shape.visible {
+                                    // 2. Sclera/Background Fix (Case-insensitive)
+                                    let lower_name = child.name.to_lowercase();
+                                    let active_tint = if lower_name.contains("background")
+                                        || lower_name.contains("sclera")
+                                    {
+                                        None
+                                    } else {
+                                        tint.clone()
+                                    };
+
+                                    let geometry =
+                                        geometry::generate_geometry(shape, world_transform);
+
+                                    for face in geometry {
+                                        faces.push((
+                                            face,
+                                            world_transform,
+                                            Some(shape.clone()),
+                                            Some(child.name.clone()),
+                                            texture.clone(),
+                                            active_tint.clone(),
+                                        ));
+                                    }
+                                    shapes.push(shape.clone());
+                                }
+                            }
+
+                            process_children(
+                                &child.children,
+                                world_transform,
+                                faces,
+                                shapes,
+                                texture,
+                                tint,
+                                is_face,
+                            );
+                        }
+                    }
+
+                    // Process children of the root snapping node
+                    process_children(
+                        &root_node.children,
+                        anchor_node.transform,
+                        faces,
+                        shapes,
+                        &texture,
+                        &tint,
+                        def.id.contains("Face"),
+                    );
+                }
+            }
         }
     }
 }
@@ -83,256 +238,113 @@ fn main() {
     let model_path = Path::new("assets/Common/Characters/Player.blockymodel");
     let anim_path = Path::new("assets/Common/Characters/Animations/Default/Idle.blockyanim");
 
-    println!("Loading blockymodel from: {:?}", model_path);
+    let cosmetic_registry = load_cosmetic_registry();
+    let model =
+        models::parse_blockymodel_from_file(model_path).expect("Failed to load blockymodel");
+    let animation =
+        models::parse_blockyanim_from_file(anim_path).expect("Failed to load animation");
 
-    // Parse blockymodel
-    let model = match models::parse_blockymodel_from_file(model_path) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("Error parsing blockymodel: {}", e);
-            std::process::exit(1);
-        }
-    };
+    let pose = animation::sample_animation(&animation, 0.0);
+    let scene = scene::SceneGraph::from_blockymodel_with_pose(&model, &pose, None)
+        .expect("Failed to build scene");
 
-    // Load animation file
-    println!("Loading animation from: {:?}", anim_path);
-    let anim = match models::parse_blockyanim_from_file(anim_path) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("Error parsing animation: {}", e);
-            std::process::exit(1);
-        }
-    };
-
-    // Sample animation at frame 0 to get the idle pose
-    println!("Sampling animation at frame 0...");
-    let pose = animation::sample_animation(&anim, 0.0);
-    println!("  Pose data for {} nodes", pose.node_poses.len());
-
-    // Build scene graph with animation pose (no joint spacing needed!)
-    println!("Building scene graph with pose...");
-    let scene = match scene::SceneGraph::from_blockymodel_with_pose(&model, &pose, None) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("Error building scene graph: {}", e);
-            std::process::exit(1);
-        }
-    };
-
-    // Find body part nodes
-    println!("Searching for body part nodes...");
-    let pelvis_node = find_node_by_name(&scene.nodes, "Pelvis");
-    let belly_node = find_node_by_name(&scene.nodes, "Belly");
-    let chest_node = find_node_by_name(&scene.nodes, "Chest");
-    let r_thigh_node = find_node_by_name(&scene.nodes, "R-Thigh");
-    let l_thigh_node = find_node_by_name(&scene.nodes, "L-Thigh");
-    let r_arm_node = find_node_by_name(&scene.nodes, "R-Arm");
-    let l_arm_node = find_node_by_name(&scene.nodes, "L-Arm");
-    let head_node = find_node_by_name(&scene.nodes, "Head");
-    let neck_node = find_node_by_name(&scene.nodes, "Neck");
-    let l_eyelid_node = find_node_by_name(&scene.nodes, "L-Eyelid");
-    let r_eyelid_node = find_node_by_name(&scene.nodes, "R-Eyelid");
-    let l_eyelid_bot_node = find_node_by_name(&scene.nodes, "L-Eyelid-Bot");
-    let r_eyelid_bot_node = find_node_by_name(&scene.nodes, "R-Eyelid-Bot");
-
-    if pelvis_node.is_none() {
-        eprintln!("Pelvis node not found!");
-        std::process::exit(1);
-    }
-
-    // Load skin configuration
-    let skin_path = Path::new("skin.json");
-    let skin_config = skin::SkinConfig::from_file(skin_path).ok();
-
-    // Load tint gradients based on skin config
-    let tint_base_path = Path::new("assets/Common/TintGradients");
-    let tint_config = if let Some(ref config) = skin_config {
-        println!("Loaded skin.json, resolving tint gradients...");
-        let resolved = skin::ResolvedTints::from_skin_config(config, tint_base_path);
-
-        let skin_tint =
-            texture::TintGradient::from_file(&resolved.skin_tone).unwrap_or_else(|_| {
-                println!("  Warning: Could not load skin tone gradient, using identity");
-                texture::TintGradient::identity()
-            });
-        println!("  Loaded skin tint from: {:?}", resolved.skin_tone);
-
-        let eye_tint = resolved.eye_color.as_ref().and_then(|path| {
-            texture::TintGradient::from_file(path).ok().map(|t| {
-                println!("  Loaded eye tint from: {:?}", path);
-                t
-            })
-        });
-
-        let hair_tint = resolved.hair_color.as_ref().and_then(|path| {
-            texture::TintGradient::from_file(path).ok().map(|t| {
-                println!("  Loaded hair tint from: {:?}", path);
-                t
-            })
-        });
-
-        let underwear_tint = resolved.underwear_color.as_ref().and_then(|path| {
-            texture::TintGradient::from_file(path).ok().map(|t| {
-                println!("  Loaded underwear tint from: {:?}", path);
-                t
-            })
-        });
-
-        let mut tint_config = renderer::TintConfig {
-            skin: skin_tint,
-            eyes: eye_tint,
-            hair: hair_tint,
-            underwear: None,
-            luminance_threshold: 100.0,
-        };
-
-        // Apply brightness automatically via with_underwear method
-        if let Some(underwear) = underwear_tint {
-            tint_config = tint_config.with_underwear(underwear);
-        }
-
-        tint_config
+    let skin_config = skin::SkinConfig::from_file(Path::new("skin.json")).ok();
+    let tints = if let Some(ref config) = skin_config {
+        skin::ResolvedTints::from_skin_config(config, Path::new("assets/Common/TintGradients"))
     } else {
-        println!("No skin.json found, using identity tint (no color change)");
-        renderer::TintConfig::default()
+        let default_skin = Path::new("assets/Common/TintGradients/Skin_Tones/10.png").to_path_buf();
+        skin::ResolvedTints {
+            base_path: Path::new("assets/Common/TintGradients").to_path_buf(),
+            skin_tone: default_skin,
+            eye_color: None,
+            hair_color: None,
+            underwear_color: None,
+        }
     };
 
-    // Collect geometry with node names for tint mapping
+    let skin_tint =
+        texture::TintGradient::from_file(&tints.skin_tone).expect("Failed to load skin tint");
+    let mut tint_config = renderer::TintConfig::with_skin(skin_tint);
+    if let Some(ref path) = tints.eye_color {
+        tint_config.eyes = texture::TintGradient::from_file(path).ok();
+    }
+    if let Some(ref path) = tints.hair_color {
+        tint_config.hair = texture::TintGradient::from_file(path).ok();
+    }
+    if let Some(ref path) = tints.underwear_color {
+        tint_config = tint_config.with_underwear(texture::TintGradient::from_file(path).unwrap());
+    }
+    tint_config.luminance_threshold = 60.0;
+
     let mut faces: Vec<TintedFace> = Vec::new();
-    let mut shapes = Vec::new();
+    let mut shapes: Vec<models::Shape> = Vec::new();
 
-    // Add pelvis shape only (not recursively - we don't want Belly/Chest/Head)
-    if let Some(node) = pelvis_node {
-        println!("Found Pelvis node: {}", node.id);
-        add_single_shape_tinted(node, "Pelvis", &mut faces, &mut shapes);
-    }
-
-    // Add belly shape only (not recursively - we don't want Chest/Head)
-    if let Some(node) = belly_node {
-        println!("Found Belly node: {}", node.id);
-        add_single_shape_tinted(node, "Belly", &mut faces, &mut shapes);
-    }
-
-    // Add chest shape only (not recursively - we don't want Head/Arms yet)
-    if let Some(node) = chest_node {
-        println!("Found Chest node: {}", node.id);
-        add_single_shape_tinted(node, "Chest", &mut faces, &mut shapes);
-    }
-
-    // Add R-Thigh and all its children (R-Calf, R-Foot)
-    if let Some(node) = r_thigh_node {
-        println!("Found R-Thigh node: {}", node.id);
-        let before_count = faces.len();
-        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
-        println!(
-            "  Collected {} faces from R-Thigh and children",
-            faces.len() - before_count
-        );
-    }
-
-    // Add L-Thigh and all its children (L-Calf, L-Foot)
-    if let Some(node) = l_thigh_node {
-        println!("Found L-Thigh node: {}", node.id);
-        let before_count = faces.len();
-        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
-        println!(
-            "  Collected {} faces from L-Thigh and children",
-            faces.len() - before_count
-        );
-    }
-
-    // Add R-Arm and all its children (R-Forearm, R-Hand)
-    if let Some(node) = r_arm_node {
-        println!("Found R-Arm node: {}", node.id);
-        let before_count = faces.len();
-        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
-        println!(
-            "  Collected {} faces from R-Arm and children",
-            faces.len() - before_count
-        );
-    }
-
-    // Add L-Arm and all its children (L-Forearm, L-Hand)
-    if let Some(node) = l_arm_node {
-        println!("Found L-Arm node: {}", node.id);
-        let before_count = faces.len();
-        collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes, 0);
-        println!(
-            "  Collected {} faces from L-Arm and children",
-            faces.len() - before_count
-        );
-    }
-
-    // Add Head shape only (not recursively - we'll add specific face parts separately)
-    if let Some(node) = head_node {
-        println!("Found Head node: {}", node.id);
-        add_single_shape_tinted(node, "Head", &mut faces, &mut shapes);
-    }
-
-    // Add Neck shape only
-    if let Some(node) = neck_node {
-        println!("Found Neck node: {}", node.id);
-        add_single_shape_tinted(node, "Neck", &mut faces, &mut shapes);
-    }
-
-    // Add Eyelids (quads - 1 face each)
-    for (name, node_opt) in [
-        ("L-Eyelid", l_eyelid_node),
-        ("R-Eyelid", r_eyelid_node),
-        ("L-Eyelid-Bot", l_eyelid_bot_node),
-        ("R-Eyelid-Bot", r_eyelid_bot_node),
-    ] {
-        if let Some(node) = node_opt {
-            println!("Found {} node: {}", name, node.id);
-            add_single_shape_tinted(node, name, &mut faces, &mut shapes);
-        }
-    }
-
-    println!("Total faces collected: {}", faces.len());
-
-    // Try to load texture, or use default
-    let texture = if let Ok(tex) = texture::Texture::from_file(Path::new(
-        "assets/Common/Characters/Player_Textures/Player_Greyscale.png",
-    )) {
-        println!("Loaded texture: Player_Greyscale.png");
-        tex
-    } else {
-        println!("Could not load texture, using default white texture");
-        // Create a default white texture (256x256 should cover the texture coordinates)
-        let texture_image =
-            image::RgbaImage::from_pixel(256, 256, image::Rgba([255, 255, 255, 255]));
-        texture::Texture::from_image(image::DynamicImage::ImageRgba8(texture_image))
-    };
-
-    // Create camera to show full body (centered for head to feet)
-    let camera = camera::Camera::new(
-        glam::Vec3::new(80.0, 50.0, 80.0), // Position further back and higher
-        glam::Vec3::new(0.0, 50.0, 0.0),   // Look at body center (roughly mid-chest height)
-        160.0,                             // Larger ortho size to fit full body with head
-    );
-
-    // Render with textures and tinting
-    println!("Rendering body with tinted textures (512x512)...");
-    let image =
-        match renderer::render_scene_tinted(&faces, &texture, &camera, 512, 512, &tint_config) {
-            Ok(img) => img,
-            Err(e) => {
-                eprintln!("Error rendering scene: {}", e);
-                std::process::exit(1);
+    let node_names = [
+        "Pelvis", "Belly", "Chest", "R-Thigh", "L-Thigh", "R-Arm", "L-Arm", "Head", "Neck",
+    ];
+    for name in node_names {
+        if let Some(node) = find_node_by_name(&scene.nodes, name) {
+            if name == "R-Thigh" || name == "L-Thigh" || name == "R-Arm" || name == "L-Arm" {
+                collect_all_shapes_from_node_tinted(node, &mut faces, &mut shapes);
+            } else {
+                add_single_shape_tinted(node, name, &mut faces, &mut shapes);
             }
-        };
-
-    // Export PNG
-    let output_path = Path::new("pelvis_legs_render.png");
-    println!("Exporting to: {:?}", output_path);
-    match output::export_png(&image, output_path) {
-        Ok(_) => println!(
-            "Successfully rendered belly, pelvis and legs to {:?}",
-            output_path
-        ),
-        Err(e) => {
-            eprintln!("Error exporting PNG: {}", e);
-            std::process::exit(1);
         }
     }
+
+    if let Some(ref config) = skin_config {
+        if let Some(ref id) = config.skin.face {
+            load_and_attach_cosmetic(
+                id,
+                &cosmetic_registry,
+                &scene,
+                &mut faces,
+                &mut shapes,
+                &tint_config,
+            );
+        }
+        if let Some(ref fid) = config.skin.eyes {
+            load_and_attach_cosmetic(
+                fid.split('.').next().unwrap(),
+                &cosmetic_registry,
+                &scene,
+                &mut faces,
+                &mut shapes,
+                &tint_config,
+            );
+        }
+        if let Some(ref fid) = config.skin.eyebrows {
+            load_and_attach_cosmetic(
+                fid.split('.').next().unwrap(),
+                &cosmetic_registry,
+                &scene,
+                &mut faces,
+                &mut shapes,
+                &tint_config,
+            );
+        }
+        if let Some(ref fid) = config.skin.mouth {
+            load_and_attach_cosmetic(
+                fid.split('.').next().unwrap(),
+                &cosmetic_registry,
+                &scene,
+                &mut faces,
+                &mut shapes,
+                &tint_config,
+            );
+        }
+    }
+
+    let texture = texture::Texture::from_file(Path::new(
+        "assets/Common/Characters/Player_Textures/Player_Greyscale.png",
+    ))
+    .unwrap();
+    let camera = camera::Camera::new(
+        glam::Vec3::new(80.0, 50.0, 80.0),
+        glam::Vec3::new(0.0, 50.0, 0.0),
+        160.0,
+    );
+    let image =
+        renderer::render_scene_tinted(&faces, &texture, &camera, 512, 512, &tint_config).unwrap();
+    output::export_png(&image, Path::new("pelvis_legs_render.png")).unwrap();
 }
