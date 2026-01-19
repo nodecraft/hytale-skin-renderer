@@ -226,10 +226,10 @@ pub fn transform_uv_coords(face: &UvFace, size_x: f32, size_y: f32, u: f32, v: f
 
     // Apply mirror
     if face.mirror.x {
-        tex_u = face.offset.x + size_x - (u * size_x);
+        tex_u = face.offset.x - (u * size_x);
     }
     if face.mirror.y {
-        tex_v = face.offset.y + size_y - (v * size_y);
+        tex_v = face.offset.y - (v * size_y);
     }
 
     // Apply rotation
@@ -417,17 +417,18 @@ mod tests {
     #[test]
     fn test_mirror_x_axis() {
         let face = UvFace {
-            offset: UvOffset { x: 0.0, y: 0.0 },
+            offset: UvOffset { x: 10.0, y: 20.0 },
             mirror: UvMirror { x: true, y: false },
             angle: UvAngle(0),
         };
 
-        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
-        assert!((u - 8.0).abs() < 0.001); // Mirrored: 0 + 8 - 0
-        assert!((v - 0.0).abs() < 0.001);
+        let (u, _v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
+        // u=0 should be offset.x = 10
+        assert!((u - 10.0).abs() < 0.001);
 
         let (u, _v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 0.0);
-        assert!((u - 0.0).abs() < 0.001); // Mirrored: 0 + 8 - 8
+        // u=1 should be offset.x - size_x = 10 - 8 = 2
+        assert!((u - 2.0).abs() < 0.001);
     }
 
     #[test]
@@ -439,11 +440,13 @@ mod tests {
         };
 
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
+        // v=0 should be offset.y = 0
         assert!((u - 0.0).abs() < 0.001);
-        assert!((v - 12.0).abs() < 0.001); // Mirrored
+        assert!((v - 0.0).abs() < 0.001);
 
         let (_u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 1.0);
-        assert!((v - 0.0).abs() < 0.001); // Mirrored
+        // v=1 should be offset.y - size_y = 0 - 12 = -12
+        assert!((v - (-12.0)).abs() < 0.001);
     }
 
     #[test]
@@ -462,39 +465,36 @@ mod tests {
     #[test]
     fn test_rotation_90_degrees() {
         let face = UvFace {
-            offset: UvOffset { x: 10.0, y: 10.0 }, // Offset acts as Top-Right
+            offset: UvOffset { x: 10.0, y: 10.0 }, // Anchor at 10,10
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(90),
         };
 
         // Size 8x12
         // Face TL (0,0) -> Tex (ox, oy) = (10, 10)
-        // Face TR (8,0) -> Tex (ox, oy+8) = (10, 18)
-        // Face BL (0,12) -> Tex (ox-12, oy) = (-2, 10)
-        // Face BR (8,12) -> Tex (ox-12, oy+8) = (-2, 18)
+        // Face TR (1,0) -> rel_u=8, rel_v=0 -> new_u=10-0=10, new_v=10+8=18
+        // Face BL (0,1) -> rel_u=0, rel_v=12 -> new_u=10-12=-2, new_v=10+0=10
 
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
         assert!((u - 10.0).abs() < 0.001);
         assert!((v - 10.0).abs() < 0.001);
 
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 0.0); // rel_u=8, rel_v=0
-                                                                      // new_u = 10 - 0 = 10
-                                                                      // new_v = 10 + 8 = 18
         assert!((u - 10.0).abs() < 0.001);
         assert!((v - 18.0).abs() < 0.001);
+
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 1.0); // rel_u=0, rel_v=12
+        assert!((u - (-2.0)).abs() < 0.001);
+        assert!((v - 10.0).abs() < 0.001);
     }
 
     #[test]
     fn test_rotation_180_degrees() {
         let face = UvFace {
-            offset: UvOffset { x: 10.0, y: 10.0 }, // Offset acts as Bottom-Right
+            offset: UvOffset { x: 10.0, y: 10.0 },
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(180),
         };
-
-        // Size 8x12
-        // Face TL (0,0) -> Tex (10, 10)
-        // Face BR (8,12) -> Tex (10-8, 10-12) = (2, -2)
 
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
         assert!((u - 10.0).abs() < 0.001);
@@ -508,24 +508,16 @@ mod tests {
     #[test]
     fn test_rotation_270_degrees() {
         let face = UvFace {
-            offset: UvOffset { x: 10.0, y: 10.0 }, // Offset acts as Bottom-Left
+            offset: UvOffset { x: 10.0, y: 10.0 },
             mirror: UvMirror { x: false, y: false },
             angle: UvAngle(270),
         };
-
-        // Size 8x12
-        // Face TL (0,0) -> Tex (10, 10)
-        // Face TR (8,0) -> Tex (10, 10-8) = (10, 2)
-        // Face BL (0,12) -> Tex (10+12, 10) = (22, 10)
-        // Face BR (8,12) -> Tex (10+12, 10-8) = (22, 2)
 
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
         assert!((u - 10.0).abs() < 0.001);
         assert!((v - 10.0).abs() < 0.001);
 
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 1.0); // rel_u=8, rel_v=12
-                                                                      // new_u = 10 + 12 = 22
-                                                                      // new_v = 10 - 8 = 2
         assert!((u - 22.0).abs() < 0.001);
         assert!((v - 2.0).abs() < 0.001);
     }
@@ -538,11 +530,17 @@ mod tests {
             angle: UvAngle(90),
         };
 
-        // Should handle both transformations
+        // Size 8x12
+        // u=0,v=0 -> mirror -> tex_u=10, tex_v=20 -> rot90 -> u=10, v=20
         let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 0.0, 0.0);
-        // Result should be valid (not NaN or infinite)
-        assert!(u.is_finite());
-        assert!(v.is_finite());
+        assert!((u - 10.0).abs() < 0.001);
+        assert!((v - 20.0).abs() < 0.001);
+
+        // u=1,v=1 -> mirror -> tex_u=10-8=2, tex_v=20-12=8 -> rel_u=-8, rel_v=-12
+        // rot90 -> new_u = 10 - (-12) = 22, new_v = 20 + (-8) = 12
+        let (u, v) = transform_uv_coords(&face, 8.0, 12.0, 1.0, 1.0);
+        assert!((u - 22.0).abs() < 0.001);
+        assert!((v - 12.0).abs() < 0.001);
     }
 
     #[test]
