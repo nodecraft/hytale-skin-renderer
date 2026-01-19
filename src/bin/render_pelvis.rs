@@ -274,7 +274,6 @@ fn main() {
     if let Some(ref path) = tints.underwear_color {
         tint_config = tint_config.with_underwear(texture::TintGradient::from_file(path).unwrap());
     }
-    tint_config.luminance_threshold = 60.0;
 
     let mut faces: Vec<TintedFace> = Vec::new();
     let mut shapes: Vec<models::Shape> = Vec::new();
