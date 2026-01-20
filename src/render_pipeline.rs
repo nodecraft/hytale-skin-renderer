@@ -262,22 +262,17 @@ impl BodyRenderer {
 
     pub fn render(
         &self,
+        camera: &camera::Camera,
         output_width: u32,
         output_height: u32,
         base_texture_path: &Path,
     ) -> crate::Result<image::RgbaImage> {
         let texture = texture::Texture::from_file(base_texture_path)?;
 
-        let camera = camera::Camera::new(
-            glam::Vec3::new(80.0, 50.0, 80.0),
-            glam::Vec3::new(0.0, 60.0, 0.0),
-            140.0,
-        );
-
         renderer::render_scene_tinted(
             &self.faces,
             &texture,
-            &camera,
+            camera,
             output_width,
             output_height,
             &self.tint_config,
