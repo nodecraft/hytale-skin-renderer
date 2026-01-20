@@ -6,14 +6,7 @@ use std::io::BufReader;
 use std::path::Path;
 use std::sync::Arc;
 
-type TintedFace = (
-    geometry::Face,
-    glam::Mat4,
-    Option<models::Shape>,
-    Option<String>,
-    Option<Arc<texture::Texture>>,
-    Option<Arc<texture::TintGradient>>,
-);
+type TintedFace = renderer::RenderableFace;
 
 fn find_node_by_name<'a>(
     nodes: &'a [scene::SceneNode],
@@ -120,14 +113,14 @@ fn process_children(
 
                 let geometry = geometry::generate_geometry(shape, world_transform);
                 for face in geometry {
-                    faces.push((
+                    faces.push(renderer::RenderableFace {
                         face,
-                        world_transform,
-                        Some(shape.clone()),
-                        Some(child.name.clone()),
-                        texture.clone(),
-                        active_tint.clone(),
-                    ));
+                        transform: world_transform,
+                        shape: Some(shape.clone()),
+                        node_name: Some(child.name.clone()),
+                        texture: texture.clone(),
+                        tint: active_tint.clone(),
+                    });
                 }
             }
         }
@@ -193,14 +186,14 @@ fn main() {
                 if shape.visible {
                     let geometry = geometry::generate_geometry(shape, node.transform);
                     for face in geometry {
-                        faces.push((
+                        faces.push(renderer::RenderableFace {
                             face,
-                            node.transform,
-                            Some(shape.clone()),
-                            Some(node.name.clone()),
-                            None,
-                            None,
-                        ));
+                            transform: node.transform,
+                            shape: Some(shape.clone()),
+                            node_name: Some(node.name.clone()),
+                            texture: None,
+                            tint: None,
+                        });
                     }
                 }
             }
@@ -294,9 +287,9 @@ fn main() {
 
     // Filter out Head front face when Face cosmetic is present to prevent z-fighting
     if skin_config.skin.face.is_some() {
-        faces.retain(|(face, _, _, node_name, _, _)| {
-            if let Some(name) = node_name {
-                !(name == "Head" && face.texture_face == "front")
+        faces.retain(|render_face| {
+            if let Some(name) = &render_face.node_name {
+                !(name == "Head" && render_face.face.texture_face == "front")
             } else {
                 true
             }

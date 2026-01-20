@@ -120,9 +120,9 @@ impl BodyRenderer {
     fn attach_from_skin_config(&mut self, config: &skin::SkinConfig) {
         // Filter out Head front face when Face cosmetic is present
         if config.skin.face.is_some() {
-            self.faces.retain(|(face, _, _, node_name, _, _)| {
-                if let Some(name) = node_name {
-                    !(name == "Head" && face.texture_face == "front")
+            self.faces.retain(|render_face| {
+                if let Some(name) = &render_face.node_name {
+                    !(name == "Head" && render_face.face.texture_face == "front")
                 } else {
                     true
                 }
@@ -368,12 +368,12 @@ impl BodyRenderer {
             // Also filter out "top" faces from nodes with "Base" in the name (internal structure)
             let mut i = face_count_before;
             while i < self.faces.len() {
-                let face_type = &self.faces[i].0.texture_face;
-                let node_name = &self.faces[i].3;
+                let face_type = &self.faces[i].face.texture_face;
+                let node_name = &self.faces[i].node_name;
 
                 let should_remove = face_type == "bottom"
                     || (face_type == "top"
-                        && node_name.as_ref().map_or(false, |n| n.contains("Base")));
+                        && node_name.as_ref().is_some_and(|n| n.contains("Base")));
 
                 if should_remove {
                     self.faces.remove(i);

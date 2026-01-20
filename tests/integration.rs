@@ -29,7 +29,14 @@ fn test_render_empty_cube() {
             let geometry = geometry::generate_geometry(shape, *transform);
             for face in geometry {
                 // Pass shape information along with face for texture layout
-                faces.push((face, *transform, Some(shape.clone())));
+                faces.push(renderer::RenderableFace {
+                    face,
+                    transform: *transform,
+                    shape: Some(shape.clone()),
+                    node_name: None,
+                    texture: None,
+                    tint: None,
+                });
             }
         }
     }
@@ -84,7 +91,14 @@ fn test_render_player_model() {
             let geometry = geometry::generate_geometry(shape, *transform);
             for face in geometry {
                 // Pass shape information along with face for texture layout
-                faces.push((face, *transform, Some(shape.clone())));
+                faces.push(renderer::RenderableFace {
+                    face,
+                    transform: *transform,
+                    shape: Some(shape.clone()),
+                    node_name: None,
+                    texture: None,
+                    tint: None,
+                });
             }
         }
     }

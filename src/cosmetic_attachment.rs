@@ -3,15 +3,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Extended face tuple that includes node name for tint mapping and specific texture/tint
-pub type TintedFace = (
-    geometry::Face,
-    glam::Mat4,
-    Option<models::Shape>,
-    Option<String>,
-    Option<Arc<texture::Texture>>,
-    Option<Arc<texture::TintGradient>>,
-);
+/// Extended face that includes node name for tint mapping and specific texture/tint
+pub type TintedFace = renderer::RenderableFace;
 
 pub fn find_node_by_name<'a>(
     nodes: &'a [scene::SceneNode],
@@ -44,14 +37,14 @@ pub fn collect_all_shapes_from_node_tinted(
             let geometry = geometry::generate_geometry(shape, node.transform);
 
             for face in geometry {
-                faces.push((
+                faces.push(renderer::RenderableFace {
                     face,
-                    node.transform,
-                    Some(shape.clone()),
-                    Some(node.name.clone()),
-                    None,
-                    None,
-                ));
+                    transform: node.transform,
+                    shape: Some(shape.clone()),
+                    node_name: Some(node.name.clone()),
+                    texture: None,
+                    tint: None,
+                });
             }
             shapes.push(shape.clone());
         }
@@ -73,14 +66,14 @@ pub fn add_single_shape_tinted(
         if shape.visible {
             let geometry = geometry::generate_geometry(shape, node.transform);
             for face in geometry {
-                faces.push((
+                faces.push(renderer::RenderableFace {
                     face,
-                    node.transform,
-                    Some(shape.clone()),
-                    Some(name.to_string()),
-                    None,
-                    None,
-                ));
+                    transform: node.transform,
+                    shape: Some(shape.clone()),
+                    node_name: Some(name.to_string()),
+                    texture: None,
+                    tint: None,
+                });
             }
             shapes.push(shape.clone());
         }
@@ -261,14 +254,14 @@ fn process_children(
                 let geometry = geometry::generate_geometry(shape, world_transform);
 
                 for face in geometry {
-                    faces.push((
+                    faces.push(renderer::RenderableFace {
                         face,
-                        world_transform,
-                        Some(shape.clone()),
-                        Some(child.name.clone()),
-                        texture.clone(),
-                        active_tint.clone(),
-                    ));
+                        transform: world_transform,
+                        shape: Some(shape.clone()),
+                        node_name: Some(child.name.clone()),
+                        texture: texture.clone(),
+                        tint: active_tint.clone(),
+                    });
                 }
                 shapes.push(shape.clone());
             }
@@ -661,7 +654,7 @@ pub fn apply_hair_culling_to_range(
     let mut i = end_index;
     while i > start_index {
         i -= 1;
-        if let Some(name) = &faces[i].3 {
+        if let Some(name) = &faces[i].node_name {
             if !should_keep_part(name) {
                 faces.remove(i);
             }

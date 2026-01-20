@@ -31,13 +31,33 @@ use postprocess::apply_blur;
 /// Accepts faces with optional shape information for texture layout.
 /// If shape is None, default UV coordinates are used.
 pub fn render_scene(
-    faces: &[(Face, glam::Mat4, Option<crate::models::Shape>)],
+    faces: &[RenderableFace],
     texture: &Texture,
     camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
 ) -> Result<RgbaImage> {
-    render_scene_with_shape_debug(faces, texture, camera, output_width, output_height, false)
+    render_scene_internal(
+        faces,
+        texture,
+        camera,
+        output_width,
+        output_height,
+        false,
+        None,
+        RenderConfig::default(),
+    )
+}
+
+/// A face to be rendered with all associated metadata
+#[derive(Clone, Debug)]
+pub struct RenderableFace {
+    pub face: Face,
+    pub transform: glam::Mat4,
+    pub shape: Option<crate::models::Shape>,
+    pub node_name: Option<String>,
+    pub texture: Option<Arc<Texture>>,
+    pub tint: Option<Arc<crate::texture::TintGradient>>,
 }
 
 /// Render a scene to a 2D image with tinting applied
@@ -45,14 +65,7 @@ pub fn render_scene(
 /// Accepts faces with shape information, node names for tint mapping,
 /// and a tint configuration.
 pub fn render_scene_tinted(
-    faces: &[(
-        Face,
-        glam::Mat4,
-        Option<crate::models::Shape>,
-        Option<String>,
-        Option<Arc<Texture>>,
-        Option<Arc<crate::texture::TintGradient>>,
-    )],
+    faces: &[RenderableFace],
     texture: &Texture,
     camera: &dyn CameraProjection,
     output_width: u32,
@@ -72,14 +85,7 @@ pub fn render_scene_tinted(
 
 /// Render a scene to a 2D image with tinting and configurable filtering
 pub fn render_scene_tinted_with_config(
-    faces: &[(
-        Face,
-        glam::Mat4,
-        Option<crate::models::Shape>,
-        Option<String>,
-        Option<Arc<Texture>>,
-        Option<Arc<crate::texture::TintGradient>>,
-    )],
+    faces: &[RenderableFace],
     texture: &Texture,
     camera: &dyn CameraProjection,
     output_width: u32,
@@ -117,12 +123,19 @@ pub fn render_scene_with_shape(
     shape: Option<&crate::models::Shape>,
 ) -> Result<RgbaImage> {
     // Convert old API to new API
-    let faces_with_shapes: Vec<(Face, glam::Mat4, Option<crate::models::Shape>)> = faces
+    let faces_as_structs: Vec<RenderableFace> = faces
         .iter()
-        .map(|(face, transform)| (face.clone(), *transform, shape.cloned()))
+        .map(|(face, transform)| RenderableFace {
+            face: face.clone(),
+            transform: *transform,
+            shape: shape.cloned(),
+            node_name: None,
+            texture: None,
+            tint: None,
+        })
         .collect();
     render_scene_with_shape_debug(
-        &faces_with_shapes,
+        &faces_as_structs,
         texture,
         camera,
         output_width,
@@ -134,27 +147,15 @@ pub fn render_scene_with_shape(
 /// Render a scene to a 2D image with optional shape and debug mode
 /// Debug mode colors faces by direction: front=red, back=green, left=blue, right=yellow, top=cyan, bottom=magenta
 pub fn render_scene_with_shape_debug(
-    faces: &[(Face, glam::Mat4, Option<crate::models::Shape>)],
+    faces: &[RenderableFace],
     texture: &Texture,
     camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
     debug_mode: bool,
 ) -> Result<RgbaImage> {
-    // Convert to the new format with optional node name
-    let faces_with_names: Vec<(
-        Face,
-        glam::Mat4,
-        Option<crate::models::Shape>,
-        Option<String>,
-        Option<Arc<Texture>>,
-        Option<Arc<crate::texture::TintGradient>>,
-    )> = faces
-        .iter()
-        .map(|(face, transform, shape)| (face.clone(), *transform, shape.clone(), None, None, None))
-        .collect();
     render_scene_internal(
-        &faces_with_names,
+        faces,
         texture,
         camera,
         output_width,
@@ -170,14 +171,7 @@ pub fn render_scene_with_shape_debug(
 /// Uses a per-pixel depth buffer (z-buffer) for accurate depth testing.
 /// Faces can be rendered in any order - the z-buffer ensures correct visibility.
 fn render_scene_internal(
-    faces: &[(
-        Face,
-        glam::Mat4,
-        Option<crate::models::Shape>,
-        Option<String>,
-        Option<Arc<Texture>>,
-        Option<Arc<crate::texture::TintGradient>>,
-    )],
+    faces: &[RenderableFace],
     texture: &Texture,
     camera: &dyn CameraProjection,
     output_width: u32,
@@ -203,7 +197,15 @@ fn render_scene_internal(
     // Get view-projection matrix once for all faces
     let vp_matrix = camera.view_projection_matrix(output_width, output_height);
 
-    for (face, _transform, shape, node_name, specific_texture, specific_tint) in faces {
+    for render_face in faces {
+        let (face, _transform, shape, node_name, specific_texture, specific_tint) = (
+            &render_face.face,
+            &render_face.transform,
+            &render_face.shape,
+            &render_face.node_name,
+            &render_face.texture,
+            &render_face.tint,
+        );
         // Determine part index based on shape pointer (each unique shape = different body part)
         let part_index = if let Some(ref s) = shape {
             let shape_ptr = s as *const _ as usize;

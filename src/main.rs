@@ -59,7 +59,14 @@ fn main() {
         if let Some(ref shape) = node.shape {
             let geometry = geometry::generate_geometry(shape, *transform);
             for face in geometry {
-                faces.push((face, *transform, Some(shape.clone())));
+                faces.push(renderer::RenderableFace {
+                    face,
+                    transform: *transform,
+                    shape: Some(shape.clone()),
+                    node_name: None,
+                    texture: None,
+                    tint: None,
+                });
             }
         }
     }

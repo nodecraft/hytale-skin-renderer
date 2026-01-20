@@ -1,7 +1,9 @@
 use glam::{Mat4, Vec3};
 use hytale_skin_renderer::camera::Camera;
 use hytale_skin_renderer::geometry::generate_geometry;
-use hytale_skin_renderer::models::{Shape, ShapeSettings, ShapeType, TextureLayout, Vector3};
+use hytale_skin_renderer::models::{
+    Shape, ShapeSettings, ShapeType, TextureLayout, UvAngle, UvFace, UvMirror, UvOffset, Vector3,
+};
 use hytale_skin_renderer::renderer::render_scene_tinted_with_config;
 use hytale_skin_renderer::renderer::{LightConfig, RenderConfig, TintConfig};
 use hytale_skin_renderer::texture::Texture;
@@ -80,7 +82,14 @@ fn test_render_with_lighting_enabled() {
     let faces = generate_geometry(&shape, Mat4::IDENTITY);
     let face_data: Vec<_> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
+        .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: Mat4::IDENTITY,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        })
         .collect();
 
     let tint_config = TintConfig::default();
@@ -119,7 +128,14 @@ fn test_render_with_lighting_disabled() {
     let faces = generate_geometry(&shape, Mat4::IDENTITY);
     let face_data: Vec<_> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
+        .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: Mat4::IDENTITY,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        })
         .collect();
 
     let tint_config = TintConfig::default();
@@ -153,7 +169,14 @@ fn test_top_face_brighter_than_bottom() {
     let faces = generate_geometry(&shape, Mat4::IDENTITY);
     let face_data: Vec<_> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
+        .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: Mat4::IDENTITY,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        })
         .collect();
 
     let tint_config = TintConfig::default();
@@ -182,7 +205,38 @@ fn create_test_shape() -> Shape {
             y: 1.0,
             z: 1.0,
         },
-        texture_layout: TextureLayout::default(),
+        texture_layout: TextureLayout {
+            front: Some(UvFace {
+                offset: UvOffset { x: 0.0, y: 0.0 },
+                mirror: UvMirror { x: false, y: false },
+                angle: UvAngle(0),
+            }),
+            back: Some(UvFace {
+                offset: UvOffset { x: 0.0, y: 0.0 },
+                mirror: UvMirror { x: false, y: false },
+                angle: UvAngle(0),
+            }),
+            left: Some(UvFace {
+                offset: UvOffset { x: 0.0, y: 0.0 },
+                mirror: UvMirror { x: false, y: false },
+                angle: UvAngle(0),
+            }),
+            right: Some(UvFace {
+                offset: UvOffset { x: 0.0, y: 0.0 },
+                mirror: UvMirror { x: false, y: false },
+                angle: UvAngle(0),
+            }),
+            top: Some(UvFace {
+                offset: UvOffset { x: 0.0, y: 0.0 },
+                mirror: UvMirror { x: false, y: false },
+                angle: UvAngle(0),
+            }),
+            bottom: Some(UvFace {
+                offset: UvOffset { x: 0.0, y: 0.0 },
+                mirror: UvMirror { x: false, y: false },
+                angle: UvAngle(0),
+            }),
+        },
         shape_type: ShapeType::Box,
         settings: ShapeSettings {
             size: Some(Vector3 {

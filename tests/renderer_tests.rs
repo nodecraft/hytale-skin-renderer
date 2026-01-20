@@ -1,6 +1,6 @@
 use glam::Mat4;
 use hytale_skin_renderer::camera::Camera;
-use hytale_skin_renderer::geometry::{generate_geometry, Face};
+use hytale_skin_renderer::geometry::generate_geometry;
 use hytale_skin_renderer::models::{
     Shape, ShapeSettings, ShapeType, TextureLayout, UvAngle, UvFace, UvMirror, UvOffset, Vector3,
 };
@@ -76,9 +76,16 @@ fn test_render_single_face() {
     let texture = create_test_texture();
     let camera = Camera::default_isometric();
 
-    let face_data: Vec<(Face, Mat4, Option<Shape>)> = faces
+    let face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone())))
+        .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: Mat4::IDENTITY,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        })
         .collect();
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
 
@@ -100,16 +107,30 @@ fn test_render_multiple_faces_with_depth_sorting() {
     let texture = create_test_texture();
     let camera = Camera::default_isometric();
 
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
     face_data.extend(
         faces1
             .into_iter()
-            .map(|f| (f, transform1, Some(shape.clone()))),
+            .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+                face: f,
+                transform: transform1,
+                shape: Some(shape.clone()),
+                node_name: None,
+                texture: None,
+                tint: None,
+            }),
     );
     face_data.extend(
         faces2
             .into_iter()
-            .map(|f| (f, transform2, Some(shape.clone()))),
+            .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+                face: f,
+                transform: transform2,
+                shape: Some(shape.clone()),
+                node_name: None,
+                texture: None,
+                tint: None,
+            }),
     );
 
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
@@ -132,9 +153,16 @@ fn test_handle_transparent_pixels() {
     let faces = generate_geometry(&shape, Mat4::IDENTITY);
     let camera = Camera::default_isometric();
 
-    let face_data: Vec<(Face, Mat4, Option<Shape>)> = faces
+    let face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone())))
+        .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: Mat4::IDENTITY,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        })
         .collect();
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
 
@@ -155,17 +183,27 @@ fn test_render_faces_in_correct_order() {
     let faces_back = generate_geometry(&shape, transform_back);
     let faces_front = generate_geometry(&shape, transform_front);
 
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
-    face_data.extend(
-        faces_back
-            .into_iter()
-            .map(|f| (f, transform_back, Some(shape.clone()))),
-    );
-    face_data.extend(
-        faces_front
-            .into_iter()
-            .map(|f| (f, transform_front, Some(shape.clone()))),
-    );
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
+    face_data.extend(faces_back.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_back,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
+    face_data.extend(faces_front.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_front,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
 
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
     assert!(result.is_ok());
@@ -184,16 +222,30 @@ fn test_handle_overlapping_faces() {
     let faces1 = generate_geometry(&shape, transform1);
     let faces2 = generate_geometry(&shape, transform2);
 
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
     face_data.extend(
         faces1
             .into_iter()
-            .map(|f| (f, transform1, Some(shape.clone()))),
+            .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+                face: f,
+                transform: transform1,
+                shape: Some(shape.clone()),
+                node_name: None,
+                texture: None,
+                tint: None,
+            }),
     );
     face_data.extend(
         faces2
             .into_iter()
-            .map(|f| (f, transform2, Some(shape.clone()))),
+            .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+                face: f,
+                transform: transform2,
+                shape: Some(shape.clone()),
+                node_name: None,
+                texture: None,
+                tint: None,
+            }),
     );
 
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
@@ -215,32 +267,50 @@ fn test_zbuffer_render_order_independence() {
     let faces_front = generate_geometry(&shape, transform_front);
 
     // Render back-to-front order
-    let mut face_data_btf: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
-    face_data_btf.extend(
-        faces_back
-            .clone()
-            .into_iter()
-            .map(|f| (f, transform_back, Some(shape.clone()))),
-    );
-    face_data_btf.extend(
-        faces_front
-            .clone()
-            .into_iter()
-            .map(|f| (f, transform_front, Some(shape.clone()))),
-    );
+    let mut face_data_btf: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
+    face_data_btf.extend(faces_back.clone().into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_back,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
+    face_data_btf.extend(faces_front.clone().into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_front,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
 
     // Render front-to-back order (reversed)
-    let mut face_data_ftb: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
-    face_data_ftb.extend(
-        faces_front
-            .into_iter()
-            .map(|f| (f, transform_front, Some(shape.clone()))),
-    );
-    face_data_ftb.extend(
-        faces_back
-            .into_iter()
-            .map(|f| (f, transform_back, Some(shape.clone()))),
-    );
+    let mut face_data_ftb: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
+    face_data_ftb.extend(faces_front.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_front,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
+    face_data_ftb.extend(faces_back.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_back,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
 
     let result_btf = render_scene(&face_data_btf, &texture, &camera, 100, 100);
     let result_ftb = render_scene(&face_data_ftb, &texture, &camera, 100, 100);
@@ -276,17 +346,27 @@ fn test_zbuffer_closer_face_wins() {
     let faces_near = generate_geometry(&shape, transform_near);
 
     // Render both
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
-    face_data.extend(
-        faces_far
-            .into_iter()
-            .map(|f| (f, transform_far, Some(shape.clone()))),
-    );
-    face_data.extend(
-        faces_near
-            .into_iter()
-            .map(|f| (f, transform_near, Some(shape.clone()))),
-    );
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
+    face_data.extend(faces_far.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_far,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
+    face_data.extend(faces_near.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_near,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
 
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
     assert!(result.is_ok());
@@ -320,22 +400,32 @@ fn test_zbuffer_transparent_pixels_dont_block() {
     let faces_back = generate_geometry(&shape, transform_back);
     let faces_front = generate_geometry(&shape, transform_front);
 
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
 
     // Back face with solid texture
     let _texture_solid = create_test_texture();
-    face_data.extend(
-        faces_back
-            .into_iter()
-            .map(|f| (f, transform_back, Some(shape.clone()))),
-    );
+    face_data.extend(faces_back.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_back,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
 
     // Front face with checkerboard (will be rendered with checkerboard texture)
-    face_data.extend(
-        faces_front
-            .into_iter()
-            .map(|f| (f, transform_front, Some(shape.clone()))),
-    );
+    face_data.extend(faces_front.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_front,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
 
     // Render with checkerboard texture
     let result = render_scene(&face_data, &texture_checkerboard, &camera, 100, 100);
@@ -361,16 +451,30 @@ fn test_zbuffer_handles_coplanar_faces() {
     let faces1 = generate_geometry(&shape, transform);
     let faces2 = generate_geometry(&shape, transform);
 
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
     face_data.extend(
         faces1
             .into_iter()
-            .map(|f| (f, transform, Some(shape.clone()))),
+            .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+                face: f,
+                transform: transform,
+                shape: Some(shape.clone()),
+                node_name: None,
+                texture: None,
+                tint: None,
+            }),
     );
     face_data.extend(
         faces2
             .into_iter()
-            .map(|f| (f, transform, Some(shape.clone()))),
+            .map(|f| hytale_skin_renderer::renderer::RenderableFace {
+                face: f,
+                transform: transform,
+                shape: Some(shape.clone()),
+                node_name: None,
+                texture: None,
+                tint: None,
+            }),
     );
 
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
@@ -386,17 +490,22 @@ fn test_zbuffer_multiple_overlapping_faces() {
 
     // Create 5 faces at different depths, slightly offset so they're visible
     let depths = vec![-20.0, -10.0, 0.0, 10.0, 20.0];
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
 
     for (i, depth) in depths.iter().enumerate() {
         let offset = i as f32 * 0.5; // Slight offset so faces are visible
         let transform = Mat4::from_translation(glam::Vec3::new(offset, 0.0, *depth));
         let faces = generate_geometry(&shape, transform);
-        face_data.extend(
-            faces
-                .into_iter()
-                .map(|f| (f, transform, Some(shape.clone()))),
-        );
+        face_data.extend(faces.into_iter().map(|f| {
+            hytale_skin_renderer::renderer::RenderableFace {
+                face: f,
+                transform: transform,
+                shape: Some(shape.clone()),
+                node_name: None,
+                texture: None,
+                tint: None,
+            }
+        }));
     }
 
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
@@ -429,17 +538,27 @@ fn test_zbuffer_angled_faces() {
     let faces_rotated = generate_geometry(&shape, transform_rotated);
     let faces_flat = generate_geometry(&shape, transform_flat);
 
-    let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
-    face_data.extend(
-        faces_rotated
-            .into_iter()
-            .map(|f| (f, transform_rotated, Some(shape.clone()))),
-    );
-    face_data.extend(
-        faces_flat
-            .into_iter()
-            .map(|f| (f, transform_flat, Some(shape.clone()))),
-    );
+    let mut face_data: Vec<hytale_skin_renderer::renderer::RenderableFace> = Vec::new();
+    face_data.extend(faces_rotated.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_rotated,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
+    face_data.extend(faces_flat.into_iter().map(|f| {
+        hytale_skin_renderer::renderer::RenderableFace {
+            face: f,
+            transform: transform_flat,
+            shape: Some(shape.clone()),
+            node_name: None,
+            texture: None,
+            tint: None,
+        }
+    }));
 
     let result = render_scene(&face_data, &texture, &camera, 100, 100);
     assert!(

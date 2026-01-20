@@ -22,14 +22,21 @@ fn find_node_by_name<'a>(
 
 fn collect_all_shapes_from_node(
     node: &scene::SceneNode,
-    faces: &mut Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)>,
+    faces: &mut Vec<renderer::RenderableFace>,
     shapes: &mut Vec<models::Shape>,
 ) {
     if let Some(ref shape) = node.shape {
         if shape.visible {
             let geometry = geometry::generate_geometry(shape, node.transform);
             for face in geometry {
-                faces.push((face, node.transform, Some(shape.clone())));
+                faces.push(renderer::RenderableFace {
+                    face,
+                    transform: node.transform,
+                    shape: Some(shape.clone()),
+                    node_name: Some(node.name.clone()),
+                    texture: None,
+                    tint: None,
+                });
             }
             shapes.push(shape.clone());
         }
@@ -41,27 +48,31 @@ fn collect_all_shapes_from_node(
     }
 }
 
-fn collect_body_parts(
-    scene: &scene::SceneGraph,
-) -> Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)> {
+fn collect_body_parts(scene: &scene::SceneGraph) -> Vec<renderer::RenderableFace> {
     let mut faces = Vec::new();
     let mut shapes = Vec::new();
 
     // Helper to add a single node's shape (not recursive)
-    let add_single_shape =
-        |node: &scene::SceneNode,
-         faces: &mut Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)>,
-         shapes: &mut Vec<models::Shape>| {
-            if let Some(ref shape) = node.shape {
-                if shape.visible {
-                    let geometry = geometry::generate_geometry(shape, node.transform);
-                    for face in geometry {
-                        faces.push((face, node.transform, Some(shape.clone())));
-                    }
-                    shapes.push(shape.clone());
+    let add_single_shape = |node: &scene::SceneNode,
+                            faces: &mut Vec<renderer::RenderableFace>,
+                            shapes: &mut Vec<models::Shape>| {
+        if let Some(ref shape) = node.shape {
+            if shape.visible {
+                let geometry = geometry::generate_geometry(shape, node.transform);
+                for face in geometry {
+                    faces.push(renderer::RenderableFace {
+                        face,
+                        transform: node.transform,
+                        shape: Some(shape.clone()),
+                        node_name: Some(node.name.clone()),
+                        texture: None,
+                        tint: None,
+                    });
                 }
+                shapes.push(shape.clone());
             }
-        };
+        }
+    };
 
     // Torso parts (single shapes, not recursive)
     for name in ["Pelvis", "Belly", "Chest"] {
