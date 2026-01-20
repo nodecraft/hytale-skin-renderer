@@ -1,14 +1,12 @@
 # Adding New Cosmetics
 
-This guide explains how to add new cosmetic items (like hats, clothes, or accessories) to the Hytale Skin Renderer.
+This guide explains how to add new cosmetic items to the Hytale Skin Renderer.
 
-## Prerequisites
+## Part 1: Adding Content (Artists/Modders)
 
-- You have the 3D model file (`.blockymodel`) for the cosmetic.
-- You have the texture file (`.png`) for the cosmetic.
-- You know which category the cosmetic belongs to (e.g., specific Hat, Face Accessory, etc.).
+If the cosmetic category (e.g., Hats, Glasses) is already supported by the code, follow these steps to add a new item.
 
-## Step 1: Add Assets
+### Step 1: Add Assets
 
 1.  Place the **model file** in `assets/Common/Cosmetics/<Category>/<ItemName>.blockymodel`.
     *   *Example:* `assets/Common/Cosmetics/Face_Accessories/MyNewGlasses.blockymodel`
@@ -18,25 +16,14 @@ This guide explains how to add new cosmetic items (like hats, clothes, or access
 > [!NOTE]
 > The directory structure inside `assets/Common` mimics the official Hytale asset structure. Try to keep it organized.
 
-## Step 2: Register the Cosmetic
+### Step 2: Register the Cosmetic
 
 You need to add a definition entry to the appropriate JSON file in `assets/Cosmetics/CharacterCreator/`.
 
-1.  Identify the correct JSON file based on the item type:
-    *   `Faces.json`
-    *   `Eyes.json`
-    *   `Eyebrows.json`
-    *   `Mouths.json`
-    *   `Ears.json`
-    *   `Haircuts.json`
-    *   `FacialHair.json`
-    *   `Underwear.json`
-    *   `FaceAccessory.json`
-
+1.  Identify the correct JSON file based on the item type (e.g., `FaceAccessory.json`, `Faces.json`, `Haircuts.json`).
 2.  Open the JSON file and add a new entry to the array.
 
-### Basic Entry Format
-
+**Basic Entry Format**
 ```json
 {
   "Id": "MyNewGlasses",
@@ -48,65 +35,98 @@ You need to add a definition entry to the appropriate JSON file in `assets/Cosme
 ```
 
 *   **Id**: Unique identifier for the item. This is what you put in `skin.json`.
-*   **Model**: Path to the model relative to `assets/Common`.
-*   **GreyscaleTexture**: Path to the texture relative to `assets/Common`.
-*   **GradientSet**: (Optional) The name of the tint gradient set to use (e.g., "Skin", "Hair", "Colored_Cotton", "Faded_Leather"). If omitted, no tinting is applied.
+*   **Model/GreyscaleTexture**: Paths relative to `assets/Common`.
+*   **GradientSet**: (Optional) The name of the tint gradient set to use (e.g., "Skin", "Hair", "Colored_Cotton").
 
-### Advanced: Variants (e.g., Haircuts)
-
-If your item has shape variants, use the `Variants` field.
-
-```json
-{
-  "Id": "MyHair",
-  "HairType": "Short",
-  "Model": "Cosmetics/Haircuts/MyHair.blockymodel",
-  "GreyscaleTexture": "Cosmetics/Haircuts/MyHair.png",
-  "GradientSet": "Hair",
-  "Variants": {
-    "Variant1": {
-      "Model": "Cosmetics/Haircuts/MyHair_Variant1.blockymodel",
-      "GreyscaleTexture": "Cosmetics/Haircuts/MyHair_Variant1.png"
-    }
-  }
-}
-```
-
-### Advanced: Direct Textures (e.g., Eye Patches)
-
-If your item changes texture based on color instead of using a tint gradient, use the `Textures` field.
-
-```json
-{
-  "Id": "MyEyePatch",
-  "Model": "Cosmetics/Face_Accessories/EyePatch.blockymodel",
-  "Textures": {
-    "Black": {
-      "Texture": "Cosmetics/Face_Accessories/EyePatch_Black.png"
-    },
-    "Brown": {
-       "Texture": "Cosmetics/Face_Accessories/EyePatch_Brown.png"
-    }
-  }
-}
-```
-
-## Step 3: Test It
+### Step 3: Test It
 
 1.  Open `skin.json` in the root directory.
-2.  Update the relevant field with your new ID.
-    *   *Example:* `"FaceAccessory": "MyNewGlasses.Red"` (if using a gradient) or just `"MyNewGlasses"`.
+2.  Update the relevant field with your new ID (e.g., `"FaceAccessory": "MyNewGlasses.Red"`).
 3.  Run the renderer:
     ```powershell
     cargo run --bin render-body
     ```
-4.  Check `pelvis_legs_render.png` (or the configured output) to verify the cosmetic appears correctly.
 
-## New Categories
+---
 
-If you are adding a completely NEW category (e.g., "Capes"):
+## Part 2: Adding Code Support (Developers)
 
-1.  Create a new JSON file: `assets/Cosmetics/CharacterCreator/Capes.json`.
-2.  Update `src/cosmetics.rs` to include a `capes` field in `CosmeticRegistry`.
-3.  Update `load_from_assets` in `src/cosmetics.rs` to load the new file.
-4.  Update `src/render_pipeline.rs` in `attach_from_skin_config` to handle the new field from `skin.json`.
+If you want to add a completely NEW category of cosmetics (e.g., Capes, Gloves, Overpants) that the renderer doesn't currently support, follow these steps.
+
+### Step 1: Create the Registry File
+
+1.  Create a new JSON registry file in `assets/Cosmetics/CharacterCreator/`.
+    *   *Example:* `assets/Cosmetics/CharacterCreator/Capes.json`
+2.  Add at least one sample entry (or an empty array `[]`) to valid JSON.
+
+### Step 2: Update Data Structures
+
+**1. Update `src/cosmetics.rs`**
+
+Add a field for your new category to the `CosmeticRegistry` struct.
+
+```rust
+pub struct CosmeticRegistry {
+    // ... existing fields
+    pub face_accessories: HashMap<String, CosmeticDefinition>,
+    pub capes: HashMap<String, CosmeticDefinition>, // <--- Add this
+}
+```
+
+**2. Update `src/cosmetics.rs` (Loader)**
+
+Update `CosmeticRegistry::load_from_assets` to load your new JSON file.
+
+```rust
+Ok(Self {
+    // ... existing fields
+    face_accessories: load_file("Cosmetics/CharacterCreator/FaceAccessory.json"),
+    capes: load_file("Cosmetics/CharacterCreator/Capes.json"), // <--- Add this
+})
+```
+
+**3. Update `src/skin.rs` (Optional)**
+
+If `skin.json` doesn't already have a field for this category, update `SkinData` struct in `src/skin.rs`.
+
+```rust
+pub struct SkinData {
+    // ... existing fields
+    pub cape: Option<String>, // <--- Ensure this exists
+}
+```
+
+### Step 3: Update Render Logic
+
+**Update `src/render_pipeline.rs`**
+
+In `BodyRenderer::attach_from_skin_config`, add a block to handle the new category. You'll likely use `cosmetic_attachment::load_and_attach_cosmetic`.
+
+```rust
+// Capes
+if let Some(ref id) = config.skin.cape {
+    // Simple attachment (if it just splits by '.')
+    // Capes often follow "Id.Color" or "Id.Color.Variant" pattern.
+    // Adjust splitting logic as needed.
+    let type_id = id.split('.').next().unwrap();
+    
+    cosmetic_attachment::load_and_attach_cosmetic(
+        type_id,
+        &self.registry.capes, // Use your new registry map
+        &self.scene,
+        &mut self.faces,
+        &mut self.shapes,
+        &self.tint_config,
+    );
+}
+```
+
+> [!TIP]
+> If your cosmetic requires special logic (like Face Accessories having direct textures), you might need to write a custom attachment function in `src/cosmetic_attachment.rs` and call that instead.
+
+### Step 4: Verify
+
+1.  Rebuild the project: `cargo build`.
+2.  Add a test item to your new JSON registry.
+3.  Reference that item in `skin.json`.
+4.  Run the renderer and verify it appears.
