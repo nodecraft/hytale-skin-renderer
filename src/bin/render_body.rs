@@ -38,8 +38,8 @@ fn main() -> Result<()> {
     log_info!("Rendering scene...");
     // TODO: Optimize texture loading - load texture once before parallel section and pass to all threads
     // This would require modifying BodyRenderer::render() to accept a pre-loaded Texture
-    let image4 = thread::scope(|s| -> Result<_> {
-        let t4 = s.spawn(|| {
+    let (image, image2, image3, image4) = thread::scope(|s| -> Result<_> {
+        let t1 = s.spawn(|| {
             renderer.render(
                 &camera::PerspectiveCamera::headshot(),
                 1024,
@@ -47,13 +47,45 @@ fn main() -> Result<()> {
                 &player_texture_path,
             )
         });
+        let t2 = s.spawn(|| {
+            renderer.render(
+                &camera::PerspectiveCamera::isometric_head(),
+                1024,
+                1024,
+                &player_texture_path,
+            )
+        });
+        let t3 = s.spawn(|| {
+            renderer.render(
+                &camera::PerspectiveCamera::player_bust(),
+                1024,
+                1024,
+                &player_texture_path,
+            )
+        });
+        let t4 = s.spawn(|| {
+            renderer.render(
+                &camera::Camera::full_body_front(),
+                1024,
+                1024,
+                &player_texture_path,
+            )
+        });
 
         // Fail-fast: first error propagates immediately
-        Ok(t4.join().unwrap()?)
+        Ok((
+            t1.join().unwrap()?,
+            t2.join().unwrap()?,
+            t3.join().unwrap()?,
+            t4.join().unwrap()?,
+        ))
     })?;
 
     log_info!("Saving output to {:?}", output_path);
-    output::export_png(&image4, Path::new(&output_path.replace("{}", "player")))?;
+    output::export_png(&image, Path::new(&output_path.replace("{}", "headshot")))?;
+    output::export_png(&image2, Path::new(&output_path.replace("{}", "isometric_head")))?;
+    output::export_png(&image3, Path::new(&output_path.replace("{}", "player_bust")))?;
+    output::export_png(&image4, Path::new(&output_path.replace("{}", "full_body_front")))?;
 
     log_info!("Done!");
     Ok(())
