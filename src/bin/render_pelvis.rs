@@ -198,6 +198,7 @@ fn load_and_attach_cosmetic(
                         anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
 
                     // Recursive function to process children
+                    // isPiece nodes should snap to the matching player bone's transform
                     fn process_children(
                         children: &[models::Node],
                         parent_transform: glam::Mat4,
@@ -207,13 +208,56 @@ fn load_and_attach_cosmetic(
                         tint: &Option<Arc<texture::TintGradient>>,
                         tint_config: &renderer::TintConfig,
                         is_face: bool,
+                        scene: &scene::SceneGraph,
                     ) {
                         for child in children {
-                            let local_pos = crate::math::vec3_from_blockymodel(child.position);
-                            let local_rot = crate::math::quat_from_blockymodel(child.orientation);
-                            let local_transform =
-                                glam::Mat4::from_rotation_translation(local_rot, local_pos);
-                            let world_transform = parent_transform * local_transform;
+                            // Check if this node should snap to a player bone.
+                            // This happens when:
+                            // 1. The node has isPiece=true, OR
+                            // 2. The node matches a player bone by name AND has no visible shape
+                            //    (indicating it's a skeleton bone placeholder)
+                            let is_piece = child
+                                .shape
+                                .as_ref()
+                                .and_then(|s| s.settings.is_piece)
+                                .unwrap_or(false);
+
+                            let has_visible_shape = child
+                                .shape
+                                .as_ref()
+                                .map(|s| s.visible && s.shape_type != models::ShapeType::None)
+                                .unwrap_or(false);
+
+                            // Find matching player bone
+                            let player_bone = find_node_by_name(&scene.nodes, &child.name);
+
+                            // Snap if: isPiece flag, OR (matches player bone AND no visible shape)
+                            let should_snap =
+                                is_piece || (player_bone.is_some() && !has_visible_shape);
+
+                            let world_transform = if should_snap {
+                                if let Some(anchor) = player_bone {
+                                    // Use the player bone's full transform (including rotation!)
+                                    // This is crucial for proper alignment with animated poses
+                                    anchor.transform
+                                } else {
+                                    // Fallback if no matching bone found
+                                    let local_pos =
+                                        crate::math::vec3_from_blockymodel(child.position);
+                                    let local_rot =
+                                        crate::math::quat_from_blockymodel(child.orientation);
+                                    let local_transform =
+                                        glam::Mat4::from_rotation_translation(local_rot, local_pos);
+                                    parent_transform * local_transform
+                                }
+                            } else {
+                                let local_pos = crate::math::vec3_from_blockymodel(child.position);
+                                let local_rot =
+                                    crate::math::quat_from_blockymodel(child.orientation);
+                                let local_transform =
+                                    glam::Mat4::from_rotation_translation(local_rot, local_pos);
+                                parent_transform * local_transform
+                            };
 
                             if let Some(ref shape) = child.shape {
                                 if shape.visible {
@@ -243,13 +287,31 @@ fn load_and_attach_cosmetic(
                                 }
                             }
 
-                            let child_offset = if let Some(ref s) = child.shape {
-                                glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                            // For children of snapping nodes, use the matching player bone's offset
+                            let child_parent_transform = if should_snap {
+                                if let Some(anchor) = player_bone {
+                                    let anchor_offset = if let Some(ref s) = anchor.shape {
+                                        glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                                    } else {
+                                        glam::Vec3::ZERO
+                                    };
+                                    world_transform * glam::Mat4::from_translation(anchor_offset)
+                                } else {
+                                    let child_offset = if let Some(ref s) = child.shape {
+                                        glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                                    } else {
+                                        glam::Vec3::ZERO
+                                    };
+                                    world_transform * glam::Mat4::from_translation(child_offset)
+                                }
                             } else {
-                                glam::Vec3::ZERO
+                                let child_offset = if let Some(ref s) = child.shape {
+                                    glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                                } else {
+                                    glam::Vec3::ZERO
+                                };
+                                world_transform * glam::Mat4::from_translation(child_offset)
                             };
-                            let child_parent_transform =
-                                world_transform * glam::Mat4::from_translation(child_offset);
 
                             process_children(
                                 &child.children,
@@ -260,6 +322,7 @@ fn load_and_attach_cosmetic(
                                 tint,
                                 tint_config,
                                 is_face,
+                                scene,
                             );
                         }
                     }
@@ -274,6 +337,7 @@ fn load_and_attach_cosmetic(
                         &tint,
                         tint_config,
                         def.id.contains("Face"),
+                        scene,
                     );
                 }
             }
