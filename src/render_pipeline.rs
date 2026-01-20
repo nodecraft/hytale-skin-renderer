@@ -363,17 +363,76 @@ impl BodyRenderer {
                 &self.tint_config,
             );
 
-            // Filter out bottom faces from head accessory geometry
-            // These faces are inside the head volume and should not be visible
-            // Also filter out "top" faces from nodes with "Base" in the name (internal structure)
+            // Dynamic spatial culling: Identify and remove faces that are internal to the head volume.
+            // This preserves external faces (like medallions hanging below the head) while removing
+            // the bottom caps of hats/bandanas that are inside the head.
+            let head_node = cosmetic_attachment::find_node_by_name(&self.scene.nodes, "Head");
+            let head_info = head_node.and_then(|node| {
+                node.shape.as_ref().map(|shape| {
+                    let size = shape.settings.size.unwrap_or(models::Vector3::zero());
+                    let half_x = (size.x / 2.0) * shape.stretch.x;
+                    let half_y = (size.y / 2.0) * shape.stretch.y;
+                    let half_z = (size.z / 2.0) * shape.stretch.z;
+
+                    let min_x = shape.offset.x - half_x;
+                    let max_x = shape.offset.x + half_x;
+                    let min_y = shape.offset.y - half_y;
+                    let max_y = shape.offset.y + half_y;
+                    let min_z = shape.offset.z - half_z;
+                    let max_z = shape.offset.z + half_z;
+
+                    (
+                        min_x,
+                        max_x,
+                        min_y,
+                        max_y,
+                        min_z,
+                        max_z,
+                        node.transform.inverse(),
+                    )
+                })
+            });
+
             let mut i = face_count_before;
             while i < self.faces.len() {
                 let face_type = &self.faces[i].face.texture_face;
                 let node_name = &self.faces[i].node_name;
 
-                let should_remove = face_type == "bottom"
-                    || (face_type == "top"
-                        && node_name.as_ref().is_some_and(|n| n.contains("Base")));
+                let mut should_remove = false;
+
+                if let Some((min_x, max_x, min_y, max_y, min_z, max_z, head_inv_transform)) =
+                    head_info
+                {
+                    // Calculate face center in world space
+                    let mut world_center = glam::Vec3::ZERO;
+                    for v in &self.faces[i].face.vertices {
+                        world_center += v.position;
+                    }
+                    world_center /= self.faces[i].face.vertices.len() as f32;
+
+                    // Transform center to Head local space
+                    let local_center = head_inv_transform.transform_point3(world_center);
+
+                    // A face is considered "internal" if it is within the head's volume
+                    let is_spatially_internal = local_center.x > min_x - 0.1
+                        && local_center.x < max_x + 0.1
+                        && local_center.y > min_y - 0.1
+                        && local_center.y < max_y + 0.1
+                        && local_center.z > min_z - 0.1
+                        && local_center.z < max_z + 0.1;
+
+                    if face_type == "bottom" && is_spatially_internal {
+                        should_remove = true;
+                    } else if face_type == "top"
+                        && is_spatially_internal
+                        && node_name.as_ref().is_some_and(|n| n.contains("Base"))
+                    {
+                        should_remove = true;
+                    }
+                } else if face_type == "bottom" {
+                    // Fallback to old logic if Head node not found
+                    should_remove = true;
+                }
 
                 if should_remove {
                     self.faces.remove(i);
