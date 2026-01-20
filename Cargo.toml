@@ -14,11 +14,11 @@ path = "src/main.rs"
 
 [[bin]]
 name = "render-pelvis"
-path = "src/bin/render_pelvis.rs"
+path = "src/bin/render_body.rs"
 
 [[bin]]
-name = "render-thighs"
-path = "src/bin/render_pelvis.rs"
+name = "render-body"
+path = "src/bin/render_body.rs"
 
 [[bin]]
 name = "render-gif"
