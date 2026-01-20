@@ -597,3 +597,72 @@ pub fn attach_cape(
         tint_config,
     );
 }
+
+/// Check if a node name belongs to a hair cosmetic
+/// This includes both the main hair nodes (HairBase, Bangs, etc.) and their common child parts
+pub fn is_hair_node(node_name: &str) -> bool {
+    // Exclude non-hair body parts that might have similar names
+    let exclusions = ["Eye", "Arm", "Leg", "Pelvis", "Chest", "Belly", "Thigh", "Neck"];
+    if exclusions.iter().any(|pattern| node_name.contains(pattern)) {
+        return false;
+    }
+
+    // Main hair identifiers
+    let hair_patterns = ["Hair", "hair", "Bangs", "bangs", "Bun", "Puff"];
+    if hair_patterns.iter().any(|pattern| node_name.contains(pattern)) {
+        return true;
+    }
+
+    // Common hair part names (children of HairBase, etc.)
+    // These are generic but commonly used in hair models
+    let hair_part_patterns = [
+        "Top", "Side", "Front", "Back",
+        "Strand", "Corner", "Long",
+        "Afro", "Curl", "Wave"
+    ];
+    hair_part_patterns.iter().any(|pattern| node_name.contains(pattern))
+}
+
+/// Apply part-based culling to hair faces based on node names
+pub fn apply_spatial_hair_culling(
+    faces: &mut Vec<TintedFace>,
+    _scene: &scene::SceneGraph,
+    culling_mode: &crate::render_pipeline::HeadAccessoryCulling,
+) {
+    use crate::render_pipeline::HeadAccessoryCulling;
+
+    // Define which parts to keep based on culling mode
+    let should_keep_part = |node_name: &str| -> bool {
+        // Always keep HairBase (wraps the head)
+        if node_name.contains("HairBase") || node_name == "Base" {
+            return true;
+        }
+
+        match culling_mode {
+            HeadAccessoryCulling::FullyCovering => {
+                // Keep ONLY HairBase for fully covering accessories
+                false
+            }
+            HeadAccessoryCulling::HalfCovering => {
+                // Remove top parts but keep sides, back, and front strands
+                let top_parts = ["Top"];
+                !top_parts.iter().any(|&part| node_name.contains(part))
+            }
+            _ => true,  // Keep all parts for other modes
+        }
+    };
+
+    // Filter faces based on part names
+    faces.retain(|(_, _, _, node_name, _, _)| {
+        if let Some(name) = node_name {
+            if !is_hair_node(name) {
+                return true;  // Keep non-hair faces
+            }
+
+            should_keep_part(name)
+        } else {
+            true
+        }
+    });
+}
+

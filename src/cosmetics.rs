@@ -19,6 +19,10 @@ pub struct CosmeticDefinition {
     /// Direct textures map for cosmetics like EyePatch
     /// Key is the color name (e.g., "Black"), value contains texture path
     pub textures: Option<HashMap<String, TextureVariant>>,
+    /// Head accessory type for hair culling: "Simple", "HalfCovering", "FullyCovering"
+    pub head_accessory_type: Option<String>,
+    /// Character part category to disable when this cosmetic is equipped (e.g., "Haircut")
+    pub disable_character_part_category: Option<String>,
 }
 
 /// Texture variant with direct texture and base color

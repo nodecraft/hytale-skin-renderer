@@ -7,6 +7,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+#[derive(Debug, Clone)]
+pub enum HeadAccessoryCulling {
+    None,          // Simple accessories - no culling
+    HalfCovering,  // Partial hair culling
+    FullyCovering, // Strict hair culling
+    DisableHair,   // Complete hair removal
+}
+
 pub struct BodyRenderer {
     pub scene: scene::SceneGraph,
     pub registry: Arc<cosmetics::CosmeticRegistry>,
@@ -15,6 +23,7 @@ pub struct BodyRenderer {
     pub shapes: Vec<models::Shape>,
     pub fallbacks: HashMap<String, String>,
     pub player_texture_dimensions: (u32, u32),
+    pub active_head_accessory_culling: Option<HeadAccessoryCulling>,
 }
 
 impl BodyRenderer {
@@ -56,6 +65,7 @@ impl BodyRenderer {
             shapes: Vec::new(),
             fallbacks,
             player_texture_dimensions,
+            active_head_accessory_culling: None,
         })
     }
 
@@ -313,6 +323,22 @@ impl BodyRenderer {
 
         // Head Accessory
         if let Some(ref id_full) = config.skin.head_accessory {
+            let cosmetic_id = id_full.split('.').next().unwrap();
+            if let Some(def) = self.registry.head_accessories.get(cosmetic_id) {
+                // Determine culling mode from accessory definition
+                self.active_head_accessory_culling = Some(
+                    if def.disable_character_part_category.as_deref() == Some("Haircut") {
+                        HeadAccessoryCulling::DisableHair
+                    } else if def.head_accessory_type.as_deref() == Some("FullyCovering") {
+                        HeadAccessoryCulling::FullyCovering
+                    } else if def.head_accessory_type.as_deref() == Some("HalfCovering") {
+                        HeadAccessoryCulling::HalfCovering
+                    } else {
+                        HeadAccessoryCulling::None
+                    }
+                );
+            }
+
             cosmetic_attachment::attach_cosmetic(
                 id_full,
                 &self.registry.head_accessories,
@@ -387,6 +413,33 @@ impl BodyRenderer {
                 &mut self.shapes,
                 &self.tint_config,
             );
+        }
+
+        // Apply hair culling based on head accessory (must be done AFTER head accessory is attached)
+        if let Some(ref culling_mode) = self.active_head_accessory_culling {
+            match culling_mode {
+                HeadAccessoryCulling::DisableHair => {
+                    // Remove ALL hair faces
+                    self.faces.retain(|(_, _, _, node_name, _, _)| {
+                        if let Some(name) = node_name {
+                            !cosmetic_attachment::is_hair_node(name)
+                        } else {
+                            true
+                        }
+                    });
+                }
+                HeadAccessoryCulling::FullyCovering | HeadAccessoryCulling::HalfCovering => {
+                    // Apply part-based culling
+                    cosmetic_attachment::apply_spatial_hair_culling(
+                        &mut self.faces,
+                        &self.scene,
+                        culling_mode,
+                    );
+                }
+                HeadAccessoryCulling::None => {
+                    // No culling needed
+                }
+            }
         }
     }
 

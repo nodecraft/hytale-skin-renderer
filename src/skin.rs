@@ -311,6 +311,8 @@ mod tests {
                 greyscale_texture: None,
                 variants: None,
                 textures: None,
+                head_accessory_type: None,
+                disable_character_part_category: None,
             },
         );
 
@@ -327,6 +329,8 @@ mod tests {
                 greyscale_texture: None,
                 variants: None,
                 textures: None,
+                head_accessory_type: None,
+                disable_character_part_category: None,
             },
         );
 
@@ -343,6 +347,8 @@ mod tests {
                 greyscale_texture: None,
                 variants: None,
                 textures: None,
+                head_accessory_type: None,
+                disable_character_part_category: None,
             },
         );
 
@@ -359,6 +365,8 @@ mod tests {
                 greyscale_texture: None,
                 variants: None,
                 textures: None,
+                head_accessory_type: None,
+                disable_character_part_category: None,
             },
         );
 
@@ -390,6 +398,8 @@ mod tests {
                 greyscale_texture: None,
                 variants: None,
                 textures: None,
+                head_accessory_type: None,
+                disable_character_part_category: None,
             },
         );
 
