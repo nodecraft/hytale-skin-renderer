@@ -4,12 +4,14 @@
 
 pub mod animation;
 pub mod camera;
+pub mod cosmetic_attachment;
 pub mod cosmetics;
 pub mod error;
 pub mod geometry;
 pub mod math;
 pub mod models;
 pub mod output;
+pub mod render_pipeline;
 pub mod renderer;
 pub mod scene;
 pub mod skin;

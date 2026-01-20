@@ -143,7 +143,10 @@ mod tests {
     fn test_light_direction_normalized() {
         let config = LightConfig::default();
         let length = config.light_direction.length();
-        assert!((length - 1.0).abs() < 0.0001, "Light direction should be normalized");
+        assert!(
+            (length - 1.0).abs() < 0.0001,
+            "Light direction should be normalized"
+        );
     }
 
     #[test]
@@ -151,8 +154,14 @@ mod tests {
         let config = LightConfig::default();
         assert_eq!(config.ambient, 0.85, "Default ambient should be 0.85");
         assert_eq!(config.diffuse, 0.5, "Default diffuse should be 0.5");
-        assert!(config.ambient >= 0.0 && config.ambient <= 1.0, "Ambient should be in [0, 1]");
-        assert!(config.diffuse >= 0.0 && config.diffuse <= 1.0, "Diffuse should be in [0, 1]");
+        assert!(
+            config.ambient >= 0.0 && config.ambient <= 1.0,
+            "Ambient should be in [0, 1]"
+        );
+        assert!(
+            config.diffuse >= 0.0 && config.diffuse <= 1.0,
+            "Diffuse should be in [0, 1]"
+        );
     }
 
     #[test]

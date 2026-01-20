@@ -1,0 +1,281 @@
+use crate::{
+    animation, camera,
+    cosmetic_attachment::{self, TintedFace},
+    cosmetics, models, renderer, scene, skin, texture,
+};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+pub struct BodyRenderer {
+    pub scene: scene::SceneGraph,
+    pub registry: Arc<cosmetics::CosmeticRegistry>,
+    pub tint_config: renderer::TintConfig,
+    pub faces: Vec<TintedFace>,
+    pub shapes: Vec<models::Shape>,
+    pub fallbacks: HashMap<String, String>,
+}
+
+impl BodyRenderer {
+    pub fn new(
+        model_path: &Path,
+        anim_path: &Path,
+        registry: Arc<cosmetics::CosmeticRegistry>,
+        fallbacks_path: Option<&Path>,
+    ) -> crate::Result<Self> {
+        let model = models::parse_blockymodel_from_file(model_path)
+            .map_err(|e| crate::Error::Parse(e.to_string()))?;
+        let animation = models::parse_blockyanim_from_file(anim_path)
+            .map_err(|e| crate::Error::Parse(e.to_string()))?;
+
+        let pose = animation::sample_animation(&animation, 0.0);
+        let scene = scene::SceneGraph::from_blockymodel_with_pose(&model, &pose, None)?;
+
+        // Load fallbacks
+        let fallbacks = if let Some(path) = fallbacks_path {
+            if let Ok(file) = std::fs::File::open(path) {
+                let reader = std::io::BufReader::new(file);
+                serde_json::from_reader(reader).unwrap_or_default()
+            } else {
+                HashMap::new()
+            }
+        } else {
+            HashMap::new()
+        };
+
+        // Default tint config, will be updated by skin config
+        let tint_config = renderer::TintConfig::default();
+
+        Ok(Self {
+            scene,
+            registry,
+            tint_config,
+            faces: Vec::new(),
+            shapes: Vec::new(),
+            fallbacks,
+        })
+    }
+
+    pub fn with_skin_config(
+        mut self,
+        skin_config_path: &Path,
+        tint_base_path: &Path,
+    ) -> crate::Result<Self> {
+        let skin_config = skin::SkinConfig::from_file(skin_config_path)
+            .map_err(|e| crate::Error::Parse(e.to_string()))?; // Simplification
+
+        let tints = skin::ResolvedTints::from_skin_config(&skin_config, tint_base_path);
+
+        let skin_tint = texture::TintGradient::from_file(&tints.skin_tone)?;
+        self.tint_config = renderer::TintConfig::with_skin(skin_tint);
+        self.tint_config.apply_resolved_tints(&tints);
+
+        // Attach all cosmetics based on skin config
+        self.attach_base_body();
+        self.attach_from_skin_config(&skin_config);
+
+        Ok(self)
+    }
+
+    fn attach_base_body(&mut self) {
+        let node_names = [
+            "Pelvis", "Belly", "Chest", "R-Thigh", "L-Thigh", "R-Arm", "L-Arm", "Head", "Neck",
+        ];
+        for name in node_names {
+            if let Some(node) = cosmetic_attachment::find_node_by_name(&self.scene.nodes, name) {
+                if name == "R-Thigh" || name == "L-Thigh" || name == "R-Arm" || name == "L-Arm" {
+                    cosmetic_attachment::collect_all_shapes_from_node_tinted(
+                        node,
+                        &mut self.faces,
+                        &mut self.shapes,
+                    );
+                } else {
+                    cosmetic_attachment::add_single_shape_tinted(
+                        node,
+                        name,
+                        &mut self.faces,
+                        &mut self.shapes,
+                    );
+                }
+            }
+        }
+    }
+
+    fn attach_from_skin_config(&mut self, config: &skin::SkinConfig) {
+        // Filter out Head front face when Face cosmetic is present
+        if config.skin.face.is_some() {
+            self.faces.retain(|(face, _, _, node_name, _, _)| {
+                if let Some(name) = node_name {
+                    !(name == "Head" && face.texture_face == "front")
+                } else {
+                    true
+                }
+            });
+        }
+
+        if let Some(ref id) = config.skin.face {
+            cosmetic_attachment::load_and_attach_cosmetic(
+                id,
+                &self.registry.faces,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+        if let Some(ref fid) = config.skin.eyes {
+            cosmetic_attachment::load_and_attach_cosmetic(
+                fid.split('.').next().unwrap(),
+                &self.registry.eyes,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+        if let Some(ref fid) = config.skin.eyebrows {
+            cosmetic_attachment::load_and_attach_cosmetic(
+                fid.split('.').next().unwrap(),
+                &self.registry.eyebrows,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+        if let Some(ref id_full) = config.skin.mouth {
+            cosmetic_attachment::load_and_attach_cosmetic(
+                id_full.split('.').next().unwrap(),
+                &self.registry.mouths,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+        if let Some(ref id_full) = config.skin.facial_hair {
+            let cosmetic_id = id_full.split('.').next().unwrap();
+            if cosmetics::is_valid_cosmetic_id(cosmetic_id) {
+                println!("Attaching facial hair: {}", cosmetic_id);
+                cosmetic_attachment::load_and_attach_cosmetic(
+                    cosmetic_id,
+                    &self.registry.facial_hair,
+                    &self.scene,
+                    &mut self.faces,
+                    &mut self.shapes,
+                    &self.tint_config,
+                );
+            }
+        }
+        if let Some(ref id) = config.skin.ears {
+            cosmetic_attachment::load_and_attach_cosmetic(
+                id,
+                &self.registry.ears,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Haircut logic
+        if let Some(ref haircut_str) = config.skin.haircut {
+            let mut parts = haircut_str.split('.');
+            let haircut_id = parts.next().unwrap();
+            let variant_or_color = parts.next();
+
+            if let Some(def) = self.registry.haircuts.get(haircut_id) {
+                // 1. Check for generic fallback
+                if def.requires_generic_haircut.unwrap_or(false) {
+                    if let Some(hair_type) = &def.hair_type {
+                        if let Some(fallback_id) = self.fallbacks.get(hair_type) {
+                            println!("Attaching generic hair fallback: {}", fallback_id);
+                            cosmetic_attachment::load_and_attach_cosmetic(
+                                fallback_id,
+                                &self.registry.haircuts,
+                                &self.scene,
+                                &mut self.faces,
+                                &mut self.shapes,
+                                &self.tint_config,
+                            );
+                        }
+                    }
+                }
+
+                // 2. Attach main haircut or variant
+                let mut attached = false;
+                if let Some(v_id) = variant_or_color {
+                    if let Some(variants) = &def.variants {
+                        if variants.contains_key(v_id) {
+                            cosmetic_attachment::attach_variant(
+                                def,
+                                v_id,
+                                &self.registry.haircuts,
+                                &self.scene,
+                                &mut self.faces,
+                                &mut self.shapes,
+                                &self.tint_config,
+                            );
+                            attached = true;
+                        }
+                    }
+                }
+
+                if !attached {
+                    cosmetic_attachment::load_and_attach_cosmetic(
+                        haircut_id,
+                        &self.registry.haircuts,
+                        &self.scene,
+                        &mut self.faces,
+                        &mut self.shapes,
+                        &self.tint_config,
+                    );
+                }
+            }
+        }
+
+        // Underwear
+        if let Some(ref id) = config.skin.underwear {
+            let type_id = id.split('.').next().unwrap();
+            cosmetic_attachment::load_and_attach_cosmetic(
+                type_id,
+                &self.registry.underwear,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Face Accessory
+        if let Some(ref id_full) = config.skin.face_accessory {
+            cosmetic_attachment::attach_face_accessory(
+                id_full,
+                &self.registry.face_accessories,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+    }
+
+    pub fn render(
+        &self,
+        camera: &camera::Camera,
+        output_width: u32,
+        output_height: u32,
+        base_texture_path: &Path,
+    ) -> crate::Result<image::RgbaImage> {
+        let texture = texture::Texture::from_file(base_texture_path)?;
+
+        renderer::render_scene_tinted(
+            &self.faces,
+            &texture,
+            camera,
+            output_width,
+            output_height,
+            &self.tint_config,
+        )
+    }
+}

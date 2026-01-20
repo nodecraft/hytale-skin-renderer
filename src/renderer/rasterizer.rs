@@ -169,8 +169,12 @@ pub(crate) fn render_triangle_tinted(
 
                     // Apply lighting if enabled (after tinting, before alpha check)
                     let pixel = if config.light_config.enabled {
-                        let n_dot_l = face_normal.dot(config.light_config.light_direction).max(0.0);
-                        let lighting = (config.light_config.ambient + config.light_config.diffuse * n_dot_l).min(1.0);
+                        let n_dot_l = face_normal
+                            .dot(config.light_config.light_direction)
+                            .max(0.0);
+                        let lighting = (config.light_config.ambient
+                            + config.light_config.diffuse * n_dot_l)
+                            .min(1.0);
 
                         image::Rgba([
                             (pixel[0] as f32 * lighting) as u8,
