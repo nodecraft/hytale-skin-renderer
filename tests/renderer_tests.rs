@@ -1,10 +1,33 @@
 use glam::Mat4;
 use hytale_skin_renderer::camera::Camera;
 use hytale_skin_renderer::geometry::{generate_geometry, Face};
-use hytale_skin_renderer::models::{Shape, ShapeSettings, ShapeType, TextureLayout, Vector3};
+use hytale_skin_renderer::models::{
+    Shape, ShapeSettings, ShapeType, TextureLayout, UvAngle, UvFace, UvMirror, UvOffset, Vector3,
+};
 use hytale_skin_renderer::renderer::render_scene;
 use hytale_skin_renderer::texture::Texture;
 use image::{Rgba, RgbaImage};
+
+/// Create a UvFace with default settings at the given offset
+fn create_uv_face(x: f32, y: f32) -> UvFace {
+    UvFace {
+        offset: UvOffset { x, y },
+        mirror: UvMirror { x: false, y: false },
+        angle: UvAngle(0),
+    }
+}
+
+/// Create a complete TextureLayout with all 6 faces defined
+fn create_complete_texture_layout() -> TextureLayout {
+    TextureLayout {
+        front: Some(create_uv_face(0.0, 0.0)),
+        back: Some(create_uv_face(10.0, 0.0)),
+        left: Some(create_uv_face(20.0, 0.0)),
+        right: Some(create_uv_face(30.0, 0.0)),
+        top: Some(create_uv_face(40.0, 0.0)),
+        bottom: Some(create_uv_face(50.0, 0.0)),
+    }
+}
 
 fn create_test_shape() -> Shape {
     Shape {
@@ -14,7 +37,7 @@ fn create_test_shape() -> Shape {
             y: 1.0,
             z: 1.0,
         },
-        texture_layout: TextureLayout::default(),
+        texture_layout: create_complete_texture_layout(),
         shape_type: ShapeType::Box,
         settings: ShapeSettings {
             size: Some(Vector3 {

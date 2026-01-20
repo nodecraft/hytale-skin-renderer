@@ -623,27 +623,27 @@ pub fn is_hair_node(node_name: &str) -> bool {
     hair_part_patterns.iter().any(|pattern| node_name.contains(pattern))
 }
 
-/// Apply part-based culling to hair faces based on node names
-pub fn apply_spatial_hair_culling(
+/// Apply part-based culling to hair faces in a specific range
+pub fn apply_hair_culling_to_range(
     faces: &mut Vec<TintedFace>,
-    _scene: &scene::SceneGraph,
+    start_index: usize,
+    end_index: usize,
     culling_mode: &crate::render_pipeline::HeadAccessoryCulling,
 ) {
     use crate::render_pipeline::HeadAccessoryCulling;
 
     // Define which parts to keep based on culling mode
     let should_keep_part = |node_name: &str| -> bool {
-        // Always keep HairBase (wraps the head)
-        if node_name.contains("HairBase") || node_name == "Base" {
-            return true;
-        }
-
         match culling_mode {
             HeadAccessoryCulling::FullyCovering => {
                 // Keep ONLY HairBase for fully covering accessories
-                false
+                node_name.contains("HairBase") || node_name == "Base"
             }
             HeadAccessoryCulling::HalfCovering => {
+                // Keep HairBase (wraps the head)
+                if node_name.contains("HairBase") || node_name == "Base" {
+                    return true;
+                }
                 // Remove top parts but keep sides, back, and front strands
                 let top_parts = ["Top"];
                 !top_parts.iter().any(|&part| node_name.contains(part))
@@ -652,17 +652,15 @@ pub fn apply_spatial_hair_culling(
         }
     };
 
-    // Filter faces based on part names
-    faces.retain(|(_, _, _, node_name, _, _)| {
-        if let Some(name) = node_name {
-            if !is_hair_node(name) {
-                return true;  // Keep non-hair faces
+    // Remove faces in the range that should be culled (iterate backwards to avoid index issues)
+    let mut i = end_index;
+    while i > start_index {
+        i -= 1;
+        if let Some(name) = &faces[i].3 {
+            if !should_keep_part(name) {
+                faces.remove(i);
             }
-
-            should_keep_part(name)
-        } else {
-            true
         }
-    });
+    }
 }
 

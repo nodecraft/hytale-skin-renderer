@@ -24,6 +24,7 @@ pub struct BodyRenderer {
     pub fallbacks: HashMap<String, String>,
     pub player_texture_dimensions: (u32, u32),
     pub active_head_accessory_culling: Option<HeadAccessoryCulling>,
+    pub hair_face_range: Option<(usize, usize)>, // (start_index, end_index) of hair faces
 }
 
 impl BodyRenderer {
@@ -66,6 +67,7 @@ impl BodyRenderer {
             fallbacks,
             player_texture_dimensions,
             active_head_accessory_culling: None,
+            hair_face_range: None,
         })
     }
 
@@ -199,6 +201,9 @@ impl BodyRenderer {
 
         // Haircut logic
         if let Some(ref haircut_str) = config.skin.haircut {
+            // Track face count before attaching hair
+            let hair_start_index = self.faces.len();
+
             let mut parts = haircut_str.split('.');
             let haircut_id = parts.next().unwrap();
             let variant_or_color = parts.next();
@@ -252,6 +257,12 @@ impl BodyRenderer {
                         &self.tint_config,
                     );
                 }
+            }
+
+            // Record hair face range for later culling
+            let hair_end_index = self.faces.len();
+            if hair_end_index > hair_start_index {
+                self.hair_face_range = Some((hair_start_index, hair_end_index));
             }
         }
 
@@ -354,9 +365,16 @@ impl BodyRenderer {
 
             // Filter out bottom faces from head accessory geometry
             // These faces are inside the head volume and should not be visible
+            // Also filter out "top" faces from nodes with "Base" in the name (internal structure)
             let mut i = face_count_before;
             while i < self.faces.len() {
-                if self.faces[i].0.texture_face == "bottom" {
+                let face_type = &self.faces[i].0.texture_face;
+                let node_name = &self.faces[i].3;
+
+                let should_remove = face_type == "bottom" ||
+                    (face_type == "top" && node_name.as_ref().map_or(false, |n| n.contains("Base")));
+
+                if should_remove {
                     self.faces.remove(i);
                 } else {
                     i += 1;
@@ -431,27 +449,24 @@ impl BodyRenderer {
 
         // Apply hair culling based on head accessory (must be done AFTER head accessory is attached)
         if let Some(ref culling_mode) = self.active_head_accessory_culling {
-            match culling_mode {
-                HeadAccessoryCulling::DisableHair => {
-                    // Remove ALL hair faces
-                    self.faces.retain(|(_, _, _, node_name, _, _)| {
-                        if let Some(name) = node_name {
-                            !cosmetic_attachment::is_hair_node(name)
-                        } else {
-                            true
-                        }
-                    });
-                }
-                HeadAccessoryCulling::FullyCovering | HeadAccessoryCulling::HalfCovering => {
-                    // Apply part-based culling
-                    cosmetic_attachment::apply_spatial_hair_culling(
-                        &mut self.faces,
-                        &self.scene,
-                        culling_mode,
-                    );
-                }
-                HeadAccessoryCulling::None => {
-                    // No culling needed
+            if let Some((hair_start, hair_end)) = self.hair_face_range {
+                match culling_mode {
+                    HeadAccessoryCulling::DisableHair => {
+                        // Remove ALL hair faces in the tracked range
+                        self.faces.drain(hair_start..hair_end);
+                    }
+                    HeadAccessoryCulling::FullyCovering | HeadAccessoryCulling::HalfCovering => {
+                        // Apply part-based culling only to hair faces
+                        cosmetic_attachment::apply_hair_culling_to_range(
+                            &mut self.faces,
+                            hair_start,
+                            hair_end,
+                            culling_mode,
+                        );
+                    }
+                    HeadAccessoryCulling::None => {
+                        // No culling needed
+                    }
                 }
             }
         }

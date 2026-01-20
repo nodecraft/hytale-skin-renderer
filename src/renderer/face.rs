@@ -39,11 +39,13 @@ pub(crate) fn render_face_to_image_tinted(
         None
     };
 
-    let uv_face = uv_face.unwrap_or_else(|| &crate::models::UvFace {
-        offset: crate::models::UvOffset { x: 0.0, y: 0.0 },
-        mirror: crate::models::UvMirror { x: false, y: false },
-        angle: crate::models::UvAngle(0),
-    });
+    // Skip rendering faces that have no texture layout defined
+    // This prevents garbage rendering on shapes that only define a subset of faces
+    // (e.g., head accessories with only front/right layouts)
+    let uv_face = match uv_face {
+        Some(face) => face,
+        None => return Ok(()), // Skip this face entirely
+    };
 
     let (face_width, face_height) = if let Some(s) = shape {
         let size = s.settings.size.unwrap_or(Vector3 {
