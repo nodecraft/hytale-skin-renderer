@@ -189,20 +189,6 @@ pub fn attach_variant(
     }
 }
 
-/// Check if a node in a cosmetic model should be tinted
-fn should_tint_node(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    // Exclude parts that are typically not tinted in accessories
-    let exclusions = [
-        "hat", "cap", "rim", "frame", "metal", "buckle", "glass", "lens",
-    ];
-    for &pattern in &exclusions {
-        if lower.contains(pattern) {
-            return false;
-        }
-    }
-    true
-}
 
 fn process_children(
     children: &[models::Node],
@@ -264,10 +250,8 @@ fn process_children(
                     } else {
                         None
                     }
-                } else if should_tint_node(&child.name) {
-                    tint.clone()
                 } else {
-                    None
+                    tint.clone()
                 };
 
                 let geometry = geometry::generate_geometry(shape, world_transform);
