@@ -86,4 +86,13 @@ impl CosmeticRegistry {
     pub fn get_haircut(&self, id: &str) -> Option<&CosmeticDefinition> {
         self.haircuts.get(id)
     }
+
+    pub fn get_face_feature(&self, id: &str) -> Option<&CosmeticDefinition> {
+        self.faces
+            .get(id)
+            .or_else(|| self.eyes.get(id))
+            .or_else(|| self.eyebrows.get(id))
+            .or_else(|| self.mouths.get(id))
+            .or_else(|| self.ears.get(id))
+    }
 }
