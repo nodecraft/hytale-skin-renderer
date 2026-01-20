@@ -149,25 +149,25 @@ fn collect_body_parts(
 fn main() {
     let args = Args::parse();
 
-    println!("=== Hytale Animation Renderer ===");
-    println!();
+    log_info!("=== Hytale Animation Renderer ===");
+    log_info!("");
 
     // Load model
-    println!("Loading model: {}", args.model);
+    log_info!("Loading model: {}", args.model);
     let model = match models::parse_blockymodel_from_file(Path::new(&args.model)) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("Error loading model: {}", e);
+            log_error!("Error loading model: {}", e);
             std::process::exit(1);
         }
     };
 
     // Load animation
-    println!("Loading animation: {}", args.animation);
+    log_info!("Loading animation: {}", args.animation);
     let anim = match models::parse_blockyanim_from_file(Path::new(&args.animation)) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("Error loading animation: {}", e);
+            log_error!("Error loading animation: {}", e);
             std::process::exit(1);
         }
     };
@@ -176,11 +176,11 @@ fn main() {
     let texture = if let Some(tex_path) = &args.texture {
         match texture::Texture::from_file(Path::new(tex_path)) {
             Ok(tex) => {
-                println!("Loaded texture: {}", tex_path);
+                log_info!("Loaded texture: {}", tex_path);
                 tex
             }
             Err(e) => {
-                eprintln!("Error loading texture: {}", e);
+                log_error!("Error loading texture: {}", e);
                 std::process::exit(1);
             }
         }
@@ -189,10 +189,10 @@ fn main() {
         if let Ok(tex) = texture::Texture::from_file(Path::new(
             "assets/Common/Characters/Player_Textures/Player_Greyscale.png",
         )) {
-            println!("Loaded default texture");
+            log_info!("Loaded default texture");
             tex
         } else {
-            println!("Using white fallback texture");
+            log_info!("Using white fallback texture");
             let img = image::RgbaImage::from_pixel(256, 256, image::Rgba([255, 255, 255, 255]));
             texture::Texture::from_image(image::DynamicImage::ImageRgba8(img))
         }
@@ -219,22 +219,22 @@ fn main() {
         .step_by(frame_skip as usize)
         .collect();
 
-    println!();
-    println!("Animation settings:");
-    println!("  Duration: {} frames per cycle", anim_duration);
-    println!("  Cycles: {}", args.cycles);
-    println!("  Total frames: {}", total_anim_frames);
-    println!("  Target FPS: {} (frame skip: {})", args.fps, frame_skip);
-    println!("  Frames to render: {}", frames_to_render.len());
-    println!("  Output size: {}x{}", args.size, args.size);
-    println!("  Output file: {}", args.output);
-    println!();
+    log_info!("");
+    log_info!("Animation settings:");
+    log_info!("  Duration: {} frames per cycle", anim_duration);
+    log_info!("  Cycles: {}", args.cycles);
+    log_info!("  Total frames: {}", total_anim_frames);
+    log_info!("  Target FPS: {} (frame skip: {})", args.fps, frame_skip);
+    log_info!("  Frames to render: {}", frames_to_render.len());
+    log_info!("  Output size: {}x{}", args.size, args.size);
+    log_info!("  Output file: {}", args.output);
+    log_info!("");
 
     // Render frames
     let mut rendered_frames = Vec::new();
 
     for (i, &frame) in frames_to_render.iter().enumerate() {
-        print!(
+        log_print!(
             "\rRendering frame {}/{} (anim frame {})...  ",
             i + 1,
             frames_to_render.len(),
@@ -249,7 +249,7 @@ fn main() {
         let scene = match scene::SceneGraph::from_blockymodel_with_pose(&model, &pose, None) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("\nError building scene at frame {}: {}", frame, e);
+                log_error!("\nError building scene at frame {}: {}", frame, e);
                 std::process::exit(1);
             }
         };
@@ -269,7 +269,7 @@ fn main() {
         ) {
             Ok(img) => img,
             Err(e) => {
-                eprintln!("\nError rendering frame {}: {}", frame, e);
+                log_error!("\nError rendering frame {}: {}", frame, e);
                 std::process::exit(1);
             }
         };
@@ -277,20 +277,20 @@ fn main() {
         rendered_frames.push(frame_image);
     }
 
-    println!(
+    log_info!(
         "\rRendered {} frames successfully!                              ",
         rendered_frames.len()
     );
-    println!();
+    log_info!("");
 
     // Export GIF
-    println!("Encoding GIF...");
+    log_info!("Encoding GIF...");
     match output::export_gif(&rendered_frames, Path::new(&args.output), frame_delay_ms) {
         Ok(()) => {
-            println!("Successfully saved to: {}", args.output);
+            log_info!("Successfully saved to: {}", args.output);
         }
         Err(e) => {
-            eprintln!("Error exporting GIF: {}", e);
+            log_error!("Error exporting GIF: {}", e);
             std::process::exit(1);
         }
     }

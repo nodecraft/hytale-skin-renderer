@@ -98,25 +98,25 @@ fn main() {
     let model_path = Path::new("assets/Common/Characters/Player.blockymodel");
     let anim_path = Path::new("assets/Common/Characters/Animations/Default/Idle.blockyanim");
 
-    println!("=== GIF Animation Renderer ===");
-    println!();
+    log_info!("=== GIF Animation Renderer ===");
+    log_info!("");
 
     // Parse blockymodel
-    println!("Loading model: {:?}", model_path);
+    log_info!("Loading model: {:?}", model_path);
     let model = match models::parse_blockymodel_from_file(model_path) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("Error parsing blockymodel: {}", e);
+            log_error!("Error parsing blockymodel: {}", e);
             std::process::exit(1);
         }
     };
 
     // Load animation
-    println!("Loading animation: {:?}", anim_path);
+    log_info!("Loading animation: {:?}", anim_path);
     let anim = match models::parse_blockyanim_from_file(anim_path) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("Error parsing animation: {}", e);
+            log_error!("Error parsing animation: {}", e);
             std::process::exit(1);
         }
     };
@@ -125,10 +125,10 @@ fn main() {
     let texture = if let Ok(tex) = texture::Texture::from_file(Path::new(
         "assets/Common/Characters/Player_Textures/Player_Greyscale.png",
     )) {
-        println!("Loaded texture: Player_Greyscale.png");
+        log_info!("Loaded texture: Player_Greyscale.png");
         tex
     } else {
-        println!("Could not load texture, using default white texture");
+        log_info!("Could not load texture, using default white texture");
         let texture_image =
             image::RgbaImage::from_pixel(256, 256, image::Rgba([255, 255, 255, 255]));
         texture::Texture::from_image(image::DynamicImage::ImageRgba8(texture_image))
@@ -147,23 +147,23 @@ fn main() {
     let frame_delay_ms = 33u16; // ~30 FPS playback
     let output_size = 512u32;
 
-    println!();
-    println!("Animation duration: {} frames", total_frames);
-    println!("Rendering every {}th frame", frame_skip);
-    println!(
+    log_info!("");
+    log_info!("Animation duration: {} frames", total_frames);
+    log_info!("Rendering every {}th frame", frame_skip);
+    log_info!(
         "Output: {}x{} @ ~{}fps",
         output_size,
         output_size,
         1000 / frame_delay_ms
     );
-    println!();
+    log_info!("");
 
     // Render all frames
     let mut rendered_frames = Vec::new();
     let frames_to_render: Vec<u32> = (0..total_frames).step_by(frame_skip as usize).collect();
 
     for (i, frame) in frames_to_render.iter().enumerate() {
-        print!(
+        log_print!(
             "\rRendering frame {}/{} (animation frame {})...",
             i + 1,
             frames_to_render.len(),
@@ -177,7 +177,7 @@ fn main() {
         let scene = match scene::SceneGraph::from_blockymodel_with_pose(&model, &pose, None) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("\nError building scene graph at frame {}: {}", frame, e);
+                log_error!("\nError building scene graph at frame {}: {}", frame, e);
                 std::process::exit(1);
             }
         };
@@ -196,7 +196,7 @@ fn main() {
         ) {
             Ok(img) => img,
             Err(e) => {
-                eprintln!("\nError rendering frame {}: {}", frame, e);
+                log_error!("\nError rendering frame {}: {}", frame, e);
                 std::process::exit(1);
             }
         };
@@ -204,22 +204,22 @@ fn main() {
         rendered_frames.push(frame_image);
     }
 
-    println!(
+    log_info!(
         "\rRendered {} frames successfully!                    ",
         rendered_frames.len()
     );
-    println!();
+    log_info!("");
 
     // Export as GIF
     let output_path = Path::new("idle_animation.gif");
-    println!("Encoding GIF to {:?}...", output_path);
+    log_info!("Encoding GIF to {:?}...", output_path);
 
     match output::export_gif(&rendered_frames, output_path, frame_delay_ms) {
         Ok(()) => {
-            println!("Successfully exported animation to {:?}", output_path);
+            log_info!("Successfully exported animation to {:?}", output_path);
         }
         Err(e) => {
-            eprintln!("Error exporting GIF: {}", e);
+            log_error!("Error exporting GIF: {}", e);
             std::process::exit(1);
         }
     }

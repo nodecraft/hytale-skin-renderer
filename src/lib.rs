@@ -20,6 +20,40 @@ pub mod texture;
 pub use error::Error;
 pub use error::Result;
 
+#[macro_export]
+macro_rules! log_info {
+    ($($arg:tt)*) => {
+        if cfg!(debug_assertions) {
+            println!("[INFO] {}", format!($($arg)*));
+        }
+    }
+}
+
+#[macro_export]
+macro_rules! log_warn {
+    ($($arg:tt)*) => {
+        if cfg!(debug_assertions) {
+            println!("[WARN] {}", format!($($arg)*));
+        }
+    }
+}
+
+#[macro_export]
+macro_rules! log_error {
+    ($($arg:tt)*) => {
+        eprintln!("[ERROR] {}", format!($($arg)*));
+    }
+}
+
+#[macro_export]
+macro_rules! log_print {
+    ($($arg:tt)*) => {
+        if cfg!(debug_assertions) {
+            print!($($arg)*);
+        }
+    }
+}
+
 /// High-level API for rendering a blockymodel to PNG
 ///
 /// This function provides a convenient way to render a blockymodel file

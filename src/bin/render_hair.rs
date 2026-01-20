@@ -40,26 +40,26 @@ fn attach_cosmetic(
     let model_path_str = match &def.model {
         Some(m) => m,
         None => {
-            println!("  Cosmetic {} has no model, skipping", def.id);
+            log_info!("  Cosmetic {} has no model, skipping", def.id);
             return;
         }
     };
     let texture_path_str = match &def.greyscale_texture {
         Some(t) => t,
         None => {
-            println!("  Cosmetic {} has no texture, skipping", def.id);
+            log_info!("  Cosmetic {} has no texture, skipping", def.id);
             return;
         }
     };
 
-    println!("Attaching cosmetic: {}", def.id);
+    log_info!("Attaching cosmetic: {}", def.id);
     let model_path = assets_path.join(model_path_str);
     let texture_path = assets_path.join(texture_path_str);
 
     let model = match models::parse_blockymodel_from_file(&model_path) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("  Failed to load model {}: {}", model_path.display(), e);
+            log_error!("  Failed to load model {}: {}", model_path.display(), e);
             return;
         }
     };
@@ -219,7 +219,7 @@ fn main() {
                 if let Some(hair_type) = &def.hair_type {
                     if let Some(fallback_id) = fallbacks.get(hair_type) {
                         if let Some(fallback_def) = registry.get_haircut(fallback_id) {
-                            println!("Adding generic fallback: {}", fallback_id);
+                            log_info!("Adding generic fallback: {}", fallback_id);
                             attach_cosmetic(
                                 fallback_def,
                                 &scene,
@@ -236,7 +236,7 @@ fn main() {
             if let Some(v_id) = variant_id {
                 if let Some(variants) = &def.variants {
                     if let Some(variant) = variants.get(v_id) {
-                        println!("Using variant: {}", v_id);
+                        log_info!("Using variant: {}", v_id);
                         let mut variant_def = def.clone();
                         variant_def.model = variant.model.clone();
                         variant_def.greyscale_texture = variant.greyscale_texture.clone();
@@ -313,5 +313,5 @@ fn main() {
         renderer::render_scene_tinted(&faces, &player_texture, &camera, 512, 512, &tint_config)
             .unwrap();
     output::export_png(&image, Path::new("hair_render.png")).unwrap();
-    println!("Rendered to hair_render.png");
+    log_info!("Rendered to hair_render.png");
 }
