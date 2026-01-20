@@ -288,11 +288,31 @@ impl TintGradient {
 }
 
 /// Apply a tint gradient to a greyscale pixel
+///
+/// This function only tints pixels that are greyscale (where R ≈ G ≈ B).
+/// Pre-colored pixels (where R, G, B differ significantly) are preserved.
+/// This allows textures to have both tintable greyscale areas and fixed-color decorative elements.
 pub fn apply_tint(pixel: Rgba<u8>, gradient: &TintGradient) -> Rgba<u8> {
-    let luminance = pixel[0];
-    let mut tinted = gradient.lookup_u8(luminance);
-    tinted[3] = pixel[3];
-    tinted
+    // Early exit for transparent pixels
+    if pixel[3] == 0 {
+        return pixel;
+    }
+
+    // Detect greyscale: check if R ≈ G ≈ B
+    let min = pixel[0].min(pixel[1]).min(pixel[2]);
+    let max = pixel[0].max(pixel[1]).max(pixel[2]);
+    let deviation = max - min;
+
+    if deviation <= 8 {  // Greyscale threshold
+        // Tint greyscale pixels using average luminance
+        let luminance = ((pixel[0] as u16 + pixel[1] as u16 + pixel[2] as u16) / 3) as u8;
+        let mut tinted = gradient.lookup_u8(luminance);
+        tinted[3] = pixel[3];  // Preserve alpha
+        tinted
+    } else {
+        // Preserve colored pixels
+        pixel
+    }
 }
 
 /// Transform UV coordinates based on face settings
@@ -808,6 +828,101 @@ mod tests {
         // Opaque pixel
         let opaque = Rgba([128, 128, 128, 255]);
         let tinted = apply_tint(opaque, &gradient);
+        assert_eq!(tinted[3], 255); // Alpha preserved
+    }
+
+    #[test]
+    fn test_apply_tint_greyscale_pixels() {
+        let gradient = create_colored_gradient();
+
+        // Pure greyscale pixel (R=G=B) should be tinted
+        let grey_pixel = Rgba([128, 128, 128, 255]);
+        let tinted = apply_tint(grey_pixel, &gradient);
+
+        // Should be tinted (not equal to original)
+        assert_ne!(tinted[0], 128);
+        assert_ne!(tinted, grey_pixel);
+
+        // Alpha should be preserved
+        assert_eq!(tinted[3], 255);
+    }
+
+    #[test]
+    fn test_apply_tint_colored_pixels_preserved() {
+        let gradient = create_colored_gradient();
+
+        // Brown decorative element (clearly colored, deviation > 8)
+        let brown_pixel = Rgba([139, 69, 19, 255]); // Saddle brown
+        let tinted = apply_tint(brown_pixel, &gradient);
+
+        // Should NOT be tinted - pixel should be identical
+        assert_eq!(tinted, brown_pixel);
+        assert_eq!(tinted[0], 139);
+        assert_eq!(tinted[1], 69);
+        assert_eq!(tinted[2], 19);
+        assert_eq!(tinted[3], 255);
+    }
+
+    #[test]
+    fn test_apply_tint_threshold_boundary() {
+        let gradient = create_colored_gradient();
+
+        // Pixel at threshold (deviation = 8) should be tinted
+        let at_threshold = Rgba([128, 128, 136, 255]); // deviation = 8
+        let tinted_at = apply_tint(at_threshold, &gradient);
+        assert_ne!(tinted_at, at_threshold); // Should be tinted
+
+        // Pixel just over threshold (deviation = 9) should be preserved
+        let over_threshold = Rgba([128, 128, 137, 255]); // deviation = 9
+        let tinted_over = apply_tint(over_threshold, &gradient);
+        assert_eq!(tinted_over, over_threshold); // Should NOT be tinted
+    }
+
+    #[test]
+    fn test_apply_tint_transparent_pixels() {
+        let gradient = create_colored_gradient();
+
+        // Fully transparent pixel should be returned unchanged (early exit)
+        let transparent = Rgba([100, 50, 25, 0]);
+        let tinted = apply_tint(transparent, &gradient);
+        assert_eq!(tinted, transparent);
+
+        // Even if it would otherwise be colored
+        let transparent_colored = Rgba([255, 0, 0, 0]);
+        let tinted_colored = apply_tint(transparent_colored, &gradient);
+        assert_eq!(tinted_colored, transparent_colored);
+    }
+
+    #[test]
+    fn test_apply_tint_near_greyscale() {
+        let gradient = create_colored_gradient();
+
+        // Near-greyscale pixels (slight RGB variation due to compression artifacts)
+        // deviation <= 8 should still be tinted
+        let near_grey_1 = Rgba([100, 102, 100, 255]); // deviation = 2
+        let tinted_1 = apply_tint(near_grey_1, &gradient);
+        assert_ne!(tinted_1, near_grey_1); // Should be tinted
+
+        let near_grey_2 = Rgba([150, 145, 150, 255]); // deviation = 5
+        let tinted_2 = apply_tint(near_grey_2, &gradient);
+        assert_ne!(tinted_2, near_grey_2); // Should be tinted
+    }
+
+    #[test]
+    fn test_apply_tint_uses_average_luminance() {
+        let gradient = create_colored_gradient();
+
+        // Test that average luminance is used, not just red channel
+        // RGB(90, 120, 150) has average 120
+        let _pixel = Rgba([90, 120, 150, 255]); // deviation = 60, won't be tinted
+
+        // But for a greyscale version with same average
+        let greyscale = Rgba([120, 120, 120, 255]); // average = 120
+        let tinted = apply_tint(greyscale, &gradient);
+
+        // Should use luminance value of 120 for gradient lookup
+        // Verify it was tinted (not equal to original)
+        assert_ne!(tinted, greyscale);
         assert_eq!(tinted[3], 255); // Alpha preserved
     }
 

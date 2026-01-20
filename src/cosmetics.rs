@@ -67,6 +67,11 @@ pub struct CosmeticRegistry {
     pub gloves: HashMap<String, CosmeticDefinition>,
     pub head_accessories: HashMap<String, CosmeticDefinition>,
     pub gradient_sets: HashMap<String, GradientSet>,
+    pub overpants: HashMap<String, CosmeticDefinition>,
+    pub overtops: HashMap<String, CosmeticDefinition>,
+    pub pants: HashMap<String, CosmeticDefinition>,
+    pub shoes: HashMap<String, CosmeticDefinition>,
+    pub undertops: HashMap<String, CosmeticDefinition>,
 }
 
 pub fn is_valid_cosmetic_id(id: &str) -> bool {
@@ -125,6 +130,11 @@ impl CosmeticRegistry {
             gloves: load_file("Cosmetics/CharacterCreator/Gloves.json"),
             head_accessories: load_file("Cosmetics/CharacterCreator/HeadAccessory.json"),
             gradient_sets: load_gradient_sets("Cosmetics/CharacterCreator/GradientSets.json"),
+            overpants: load_file("Cosmetics/CharacterCreator/Overpants.json"),
+            overtops: load_file("Cosmetics/CharacterCreator/Overtops.json"),
+            pants: load_file("Cosmetics/CharacterCreator/Pants.json"),
+            shoes: load_file("Cosmetics/CharacterCreator/Shoes.json"),
+            undertops: load_file("Cosmetics/CharacterCreator/Undertops.json"),
         })
     }
 

@@ -18,6 +18,16 @@ pub struct TintConfig {
     pub gloves: Option<TintGradient>,
     /// Tint for head accessories
     pub head_accessories: Option<TintGradient>,
+    /// Overpants
+    pub overpants: Option<TintGradient>,
+    /// Overtop
+    pub overtop: Option<TintGradient>,
+    /// Pants
+    pub pants: Option<TintGradient>,
+    /// Shoes
+    pub shoes: Option<TintGradient>,
+    /// Undertop
+    pub undertop: Option<TintGradient>,
 }
 
 impl Default for TintConfig {
@@ -30,6 +40,11 @@ impl Default for TintConfig {
             cape: None,
             gloves: None,
             head_accessories: None,
+            overpants: None,
+            overtop: None,
+            pants: None,
+            shoes: None,
+            undertop: None,
         }
     }
 }
@@ -45,6 +60,11 @@ impl TintConfig {
             cape: None,
             gloves: None,
             head_accessories: None,
+            overpants: None,
+            overtop: None,
+            pants: None,
+            shoes: None,
+            undertop: None,
         }
     }
 
@@ -101,6 +121,11 @@ impl TintConfig {
         apply_optional_tint(&resolved.cape_color, &mut self.cape);
         apply_optional_tint(&resolved.gloves_color, &mut self.gloves);
         apply_optional_tint(&resolved.head_accessory_color, &mut self.head_accessories);
+        apply_optional_tint(&resolved.overpants_color, &mut self.overpants);
+        apply_optional_tint(&resolved.overtop_color, &mut self.overtop);
+        apply_optional_tint(&resolved.pants_color, &mut self.pants);
+        apply_optional_tint(&resolved.shoes_color, &mut self.shoes);
+        apply_optional_tint(&resolved.undertop_color, &mut self.undertop);
     }
 }
 

@@ -363,7 +363,13 @@ pub fn attach_cosmetic(
                 // 4. Load Texture
                 let texture = if let Some(tex_path_str) = texture_path_opt {
                     let tex_path = Path::new("assets/Common").join(tex_path_str);
-                    texture::Texture::from_file(&tex_path).ok().map(Arc::new)
+                    match texture::Texture::from_file(&tex_path) {
+                        Ok(tex) => Some(Arc::new(tex)),
+                        Err(e) => {
+                            eprintln!("  Failed to load cosmetic texture: {:?} - {}", tex_path, e);
+                            None
+                        }
+                    }
                 } else {
                     None
                 };
@@ -378,14 +384,11 @@ pub fn attach_cosmetic(
 
                 // If we fell back to greyscale texture, we need a gradient.
                 // If we fell back to greyscale texture, we need a gradient.
-                let tint = if let Some(colors) = texture_base_colors {
-                    // Direct texture was found with specific base colors.
-                    // Use them to create a dynamic tint gradient.
-                    if !colors.is_empty() {
-                        Some(Arc::new(texture::TintGradient::from_hex_colors(&colors)))
-                    } else {
-                        None
-                    }
+                let tint = if let Some(_colors) = texture_base_colors {
+                    // Direct colored texture was found (not greyscale).
+                    // These textures are already fully colored, so we should NOT apply tinting.
+                    // The base colors are just metadata for UI purposes.
+                    None
                 } else {
                     // Check Gradient Set
                     match def.gradient_set.as_deref() {

@@ -63,6 +63,11 @@ pub(crate) fn render_face_to_image_tinted(
 
     let texture = render_face.texture.as_deref().unwrap_or(texture);
 
+    // With selective greyscale tinting, we can safely apply tint_config to all textures.
+    // The apply_tint function will automatically preserve pre-colored pixels and only
+    // tint greyscale areas, so we don't need node-name-based heuristics anymore.
+    let effective_tint_config = tint_config;
+
     let vertices = &render_face.screen_vertices;
     let face_uvs: Vec<(f32, f32)> = render_face
         .face_data
@@ -84,7 +89,7 @@ pub(crate) fn render_face_to_image_tinted(
             face_width,
             face_height,
             render_face.node_name.as_deref(),
-            tint_config,
+            effective_tint_config,
             config,
             render_face.tint_gradient.as_deref(),
             render_face.normal,
@@ -100,7 +105,7 @@ pub(crate) fn render_face_to_image_tinted(
             face_width,
             face_height,
             render_face.node_name.as_deref(),
-            tint_config,
+            effective_tint_config,
             config,
             render_face.tint_gradient.as_deref(),
             render_face.normal,
@@ -118,7 +123,7 @@ pub(crate) fn render_face_to_image_tinted(
             face_width,
             face_height,
             render_face.node_name.as_deref(),
-            tint_config,
+            effective_tint_config,
             config,
             render_face.tint_gradient.as_deref(),
             render_face.normal,

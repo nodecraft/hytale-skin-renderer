@@ -323,6 +323,71 @@ impl BodyRenderer {
                 &self.tint_config,
             );
         }
+
+        // Overpants
+        if let Some(ref id_full) = config.skin.overpants {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.overpants,
+                &self.registry.gradient_sets,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Overtop
+        if let Some(ref id_full) = config.skin.overtop {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.overtops,
+                &self.registry.gradient_sets,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Pants
+        if let Some(ref id_full) = config.skin.pants {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.pants,
+                &self.registry.gradient_sets,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Shoes
+        if let Some(ref id_full) = config.skin.shoes {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.shoes,
+                &self.registry.gradient_sets,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Undertop
+        if let Some(ref id_full) = config.skin.undertop {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.undertops,
+                &self.registry.gradient_sets,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
     }
 
     pub fn render(

@@ -42,7 +42,7 @@ fn main() -> Result<()> {
         let t1 = s.spawn(|| {
             renderer.render(
                 &camera::Camera::front_right_view(),
-                1024,
+                600,
                 1024,
                 &player_texture_path,
             )
@@ -50,7 +50,7 @@ fn main() -> Result<()> {
         let t2 = s.spawn(|| {
             renderer.render(
                 &camera::Camera::back_right_view(),
-                1024,
+                600,
                 1024,
                 &player_texture_path,
             )
@@ -58,7 +58,7 @@ fn main() -> Result<()> {
         let t3 = s.spawn(|| {
             renderer.render(
                 &camera::Camera::front_left_view(),
-                1024,
+                600,
                 1024,
                 &player_texture_path,
             )
@@ -66,7 +66,7 @@ fn main() -> Result<()> {
         let t4 = s.spawn(|| {
             renderer.render(
                 &camera::Camera::back_left_view(),
-                1024,
+                600,
                 1024,
                 &player_texture_path,
             )

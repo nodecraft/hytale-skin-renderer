@@ -92,6 +92,16 @@ pub struct ResolvedTints {
     pub gloves_color: Option<PathBuf>,
     /// Head accessory color gradient path
     pub head_accessory_color: Option<PathBuf>,
+    /// Overpants color gradient path
+    pub overpants_color: Option<PathBuf>,
+    /// Overtop color gradient path
+    pub overtop_color: Option<PathBuf>,
+    /// Pants color gradient path
+    pub pants_color: Option<PathBuf>,
+    /// Shoes color gradient path
+    pub shoes_color: Option<PathBuf>,
+    /// Undertop color gradient path
+    pub undertop_color: Option<PathBuf>,
 }
 
 impl ResolvedTints {
@@ -210,6 +220,24 @@ impl ResolvedTints {
             None,
         );
 
+        // Overpants: "LongSocks_Torn.Torn"
+        let overpants_color =
+            resolve_gradient_set(skin_data.overpants.as_ref(), &registry.overpants, None);
+
+        // Overtop: "GoldtrimJacket.Black"
+        let overtop_color =
+            resolve_gradient_set(skin_data.overtop.as_ref(), &registry.overtops, None);
+
+        // Pants: "Colored_Trousers.Black"
+        let pants_color = resolve_gradient_set(skin_data.pants.as_ref(), &registry.pants, None);
+
+        // Shoes: "BasicBoots.Black"
+        let shoes_color = resolve_gradient_set(skin_data.shoes.as_ref(), &registry.shoes, None);
+
+        // Undertop: "PastelFade.Orange"
+        let undertop_color =
+            resolve_gradient_set(skin_data.undertop.as_ref(), &registry.undertops, None);
+
         ResolvedTints {
             base_path: base_path.to_path_buf(),
             skin_tone,
@@ -220,6 +248,11 @@ impl ResolvedTints {
             cape_color,
             gloves_color,
             head_accessory_color,
+            overpants_color,
+            overtop_color,
+            pants_color,
+            shoes_color,
+            undertop_color,
         }
     }
 }
@@ -258,6 +291,11 @@ mod tests {
             gloves: HashMap::new(),
             head_accessories: HashMap::new(),
             gradient_sets: HashMap::new(),
+            overpants: HashMap::new(),
+            overtops: HashMap::new(),
+            pants: HashMap::new(),
+            shoes: HashMap::new(),
+            undertops: HashMap::new(),
         };
 
         // Mock Haircut
