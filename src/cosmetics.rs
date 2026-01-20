@@ -123,7 +123,7 @@ impl CosmeticRegistry {
             capes: load_file("Cosmetics/CharacterCreator/Capes.json"),
             ear_accessories: load_file("Cosmetics/CharacterCreator/EarAccessory.json"),
             gloves: load_file("Cosmetics/CharacterCreator/Gloves.json"),
-            head_accessories: load_file("Cosmetics/CharacterCreator/HeadAccessories.json"),
+            head_accessories: load_file("Cosmetics/CharacterCreator/HeadAccessory.json"),
             gradient_sets: load_gradient_sets("Cosmetics/CharacterCreator/GradientSets.json"),
         })
     }
