@@ -2,8 +2,8 @@ use glam::{Mat4, Vec3};
 use hytale_skin_renderer::camera::Camera;
 use hytale_skin_renderer::geometry::generate_geometry;
 use hytale_skin_renderer::models::{Shape, ShapeSettings, ShapeType, TextureLayout, Vector3};
-use hytale_skin_renderer::renderer::{LightConfig, RenderConfig, TintConfig};
 use hytale_skin_renderer::renderer::render_scene_tinted_with_config;
+use hytale_skin_renderer::renderer::{LightConfig, RenderConfig, TintConfig};
 use hytale_skin_renderer::texture::Texture;
 use image::{Rgba, RgbaImage};
 
@@ -12,7 +12,7 @@ use image::{Rgba, RgbaImage};
 fn test_light_config_defaults() {
     let config = LightConfig::default();
     assert!(config.enabled);
-    assert_eq!(config.ambient, 0.7);
+    assert_eq!(config.ambient, 0.85);
     assert_eq!(config.diffuse, 0.5);
     // Verify light direction is normalized
     assert!((config.light_direction.length() - 1.0).abs() < 0.001);
@@ -99,7 +99,10 @@ fn test_render_with_lighting_enabled() {
 
     // Check that some pixels are rendered
     let visible_pixels = image.pixels().filter(|p| p[3] > 0).count();
-    assert!(visible_pixels > 0, "Lighting enabled should produce visible pixels");
+    assert!(
+        visible_pixels > 0,
+        "Lighting enabled should produce visible pixels"
+    );
 }
 
 // Integration test: render with lighting disabled (flat shading)
@@ -174,11 +177,19 @@ fn test_top_face_brighter_than_bottom() {
 fn create_test_shape() -> Shape {
     Shape {
         offset: Vector3::zero(),
-        stretch: Vector3 { x: 1.0, y: 1.0, z: 1.0 },
+        stretch: Vector3 {
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+        },
         texture_layout: TextureLayout::default(),
         shape_type: ShapeType::Box,
         settings: ShapeSettings {
-            size: Some(Vector3 { x: 10.0, y: 10.0, z: 10.0 }),
+            size: Some(Vector3 {
+                x: 10.0,
+                y: 10.0,
+                z: 10.0,
+            }),
             normal: None,
             is_piece: None,
             is_static_box: None,

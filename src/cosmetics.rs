@@ -11,10 +11,22 @@ pub struct CosmeticDefinition {
     pub hair_type: Option<String>,
     pub requires_generic_haircut: Option<bool>,
     pub id: String,
+    pub name: Option<String>,
     pub model: Option<String>,
     pub greyscale_texture: Option<String>,
     pub gradient_set: Option<String>,
     pub variants: Option<HashMap<String, CosmeticVariant>>,
+    /// Direct textures map for cosmetics like EyePatch
+    /// Key is the color name (e.g., "Black"), value contains texture path
+    pub textures: Option<HashMap<String, TextureVariant>>,
+}
+
+/// Texture variant with direct texture and base color
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct TextureVariant {
+    pub texture: String,
+    pub base_color: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

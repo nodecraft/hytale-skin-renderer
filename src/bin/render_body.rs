@@ -25,6 +25,7 @@ struct FullCosmeticRegistry {
     haircuts: HashMap<String, CosmeticDefinition>,
     facial_hair: HashMap<String, CosmeticDefinition>,
     underwear: HashMap<String, CosmeticDefinition>,
+    face_accessories: HashMap<String, CosmeticDefinition>,
 }
 
 fn load_full_registry() -> FullCosmeticRegistry {
@@ -50,6 +51,7 @@ fn load_full_registry() -> FullCosmeticRegistry {
         haircuts: load_file("assets/Cosmetics/CharacterCreator/Haircuts.json"),
         facial_hair: load_file("assets/Cosmetics/CharacterCreator/FacialHair.json"),
         underwear: load_file("assets/Cosmetics/CharacterCreator/Underwear.json"),
+        face_accessories: load_file("assets/Cosmetics/CharacterCreator/FaceAccessory.json"),
     }
 }
 
@@ -583,6 +585,250 @@ fn main() {
                 &mut shapes,
                 &tint_config,
             );
+        }
+
+        // Face accessory (glasses, eye patches, mouth covers, etc.)
+        if let Some(ref id_full) = config.skin.face_accessory {
+            let parts: Vec<&str> = id_full.split('.').collect();
+            let cosmetic_id = parts[0];
+            let color_variant = parts.get(1).copied();
+
+            if is_valid_cosmetic_id(cosmetic_id) {
+                println!(
+                    "Attaching face accessory: {} (color: {:?})",
+                    cosmetic_id, color_variant
+                );
+
+                if let Some(def) = full_registry.face_accessories.get(cosmetic_id) {
+                    if let Some(model_path_str) = &def.model {
+                        let model_path = Path::new("assets/Common").join(model_path_str);
+                        if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
+                            println!("  Loaded face accessory model: {:?}", model_path);
+
+                            // Determine texture: use direct textures map if available, else greyscale
+                            let (texture, tint) = if let Some(ref textures_map) = def.textures {
+                                // Direct texture mode (e.g., EyePatch)
+                                let color_key = color_variant.unwrap_or("Black");
+                                if let Some(variant) = textures_map.get(color_key) {
+                                    let tex_path =
+                                        Path::new("assets/Common").join(&variant.texture);
+                                    let tex =
+                                        texture::Texture::from_file(&tex_path).ok().map(Arc::new);
+                                    (tex, None) // No tinting for direct textures
+                                } else {
+                                    // Fallback to first available texture
+                                    if let Some((_, first_variant)) = textures_map.iter().next() {
+                                        let tex_path =
+                                            Path::new("assets/Common").join(&first_variant.texture);
+                                        let tex = texture::Texture::from_file(&tex_path)
+                                            .ok()
+                                            .map(Arc::new);
+                                        (tex, None)
+                                    } else {
+                                        (None, None)
+                                    }
+                                }
+                            } else if let Some(ref gs_tex) = def.greyscale_texture {
+                                // Greyscale + gradient mode (e.g., Glasses)
+                                let tex_path = Path::new("assets/Common").join(gs_tex);
+                                let tex = texture::Texture::from_file(&tex_path).ok().map(Arc::new);
+
+                                // Resolve tint from gradient set
+                                let tint = match def.gradient_set.as_deref() {
+                                    Some("Colored_Cotton") | Some("Faded_Leather") => {
+                                        // Load color-specific gradient
+                                        let color = color_variant.unwrap_or("Black");
+                                        let gradient_path =
+                                            Path::new("assets/Common/TintGradients")
+                                                .join(def.gradient_set.as_ref().unwrap())
+                                                .join(format!("{}.png", color));
+                                        texture::TintGradient::from_file(&gradient_path)
+                                            .ok()
+                                            .map(Arc::new)
+                                    }
+                                    _ => None,
+                                };
+
+                                (tex, tint)
+                            } else {
+                                println!(
+                                    "  Face accessory {} has no texture, skipping",
+                                    cosmetic_id
+                                );
+                                (None, None)
+                            };
+
+                            // Attach to scene - reuse logic from load_and_attach_cosmetic
+                            for root_node in &model.nodes {
+                                if let Some(anchor_node) =
+                                    find_node_by_name(&scene.nodes, &root_node.name)
+                                {
+                                    println!(
+                                        "    Attaching face accessory to {}",
+                                        anchor_node.name
+                                    );
+
+                                    let anchor_offset = if let Some(ref s) = anchor_node.shape {
+                                        glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                                    } else {
+                                        glam::Vec3::ZERO
+                                    };
+                                    let initial_parent_transform = anchor_node.transform
+                                        * glam::Mat4::from_translation(anchor_offset);
+
+                                    // Process children using inline version of process_children logic
+                                    fn process_face_accessory_children(
+                                        children: &[models::Node],
+                                        parent_transform: glam::Mat4,
+                                        faces: &mut Vec<TintedFace>,
+                                        shapes: &mut Vec<models::Shape>,
+                                        texture: &Option<Arc<texture::Texture>>,
+                                        tint: &Option<Arc<texture::TintGradient>>,
+                                        scene: &scene::SceneGraph,
+                                    ) {
+                                        for child in children {
+                                            let is_piece = child
+                                                .shape
+                                                .as_ref()
+                                                .and_then(|s| s.settings.is_piece)
+                                                .unwrap_or(false);
+
+                                            let has_visible_shape = child
+                                                .shape
+                                                .as_ref()
+                                                .map(|s| {
+                                                    s.visible
+                                                        && s.shape_type != models::ShapeType::None
+                                                })
+                                                .unwrap_or(false);
+
+                                            let player_bone =
+                                                find_node_by_name(&scene.nodes, &child.name);
+                                            let should_snap = is_piece
+                                                || (player_bone.is_some() && !has_visible_shape);
+
+                                            let world_transform = if should_snap {
+                                                if let Some(anchor) = player_bone {
+                                                    anchor.transform
+                                                } else {
+                                                    let local_pos =
+                                                        crate::math::vec3_from_blockymodel(
+                                                            child.position,
+                                                        );
+                                                    let local_rot =
+                                                        crate::math::quat_from_blockymodel(
+                                                            child.orientation,
+                                                        );
+                                                    let local_transform =
+                                                        glam::Mat4::from_rotation_translation(
+                                                            local_rot, local_pos,
+                                                        );
+                                                    parent_transform * local_transform
+                                                }
+                                            } else {
+                                                let local_pos = crate::math::vec3_from_blockymodel(
+                                                    child.position,
+                                                );
+                                                let local_rot = crate::math::quat_from_blockymodel(
+                                                    child.orientation,
+                                                );
+                                                let local_transform =
+                                                    glam::Mat4::from_rotation_translation(
+                                                        local_rot, local_pos,
+                                                    );
+                                                parent_transform * local_transform
+                                            };
+
+                                            if let Some(ref shape) = child.shape {
+                                                if shape.visible {
+                                                    let geometry = geometry::generate_geometry(
+                                                        shape,
+                                                        world_transform,
+                                                    );
+                                                    for face in geometry {
+                                                        faces.push((
+                                                            face,
+                                                            world_transform,
+                                                            Some(shape.clone()),
+                                                            Some(child.name.clone()),
+                                                            texture.clone(),
+                                                            tint.clone(),
+                                                        ));
+                                                    }
+                                                    shapes.push(shape.clone());
+                                                }
+                                            }
+
+                                            let child_parent_transform = if should_snap {
+                                                if let Some(anchor) = player_bone {
+                                                    let anchor_offset =
+                                                        if let Some(ref s) = anchor.shape {
+                                                            glam::Vec3::new(
+                                                                s.offset.x, s.offset.y, s.offset.z,
+                                                            )
+                                                        } else {
+                                                            glam::Vec3::ZERO
+                                                        };
+                                                    world_transform
+                                                        * glam::Mat4::from_translation(
+                                                            anchor_offset,
+                                                        )
+                                                } else {
+                                                    let child_offset =
+                                                        if let Some(ref s) = child.shape {
+                                                            glam::Vec3::new(
+                                                                s.offset.x, s.offset.y, s.offset.z,
+                                                            )
+                                                        } else {
+                                                            glam::Vec3::ZERO
+                                                        };
+                                                    world_transform
+                                                        * glam::Mat4::from_translation(child_offset)
+                                                }
+                                            } else {
+                                                let child_offset = if let Some(ref s) = child.shape
+                                                {
+                                                    glam::Vec3::new(
+                                                        s.offset.x, s.offset.y, s.offset.z,
+                                                    )
+                                                } else {
+                                                    glam::Vec3::ZERO
+                                                };
+                                                world_transform
+                                                    * glam::Mat4::from_translation(child_offset)
+                                            };
+
+                                            process_face_accessory_children(
+                                                &child.children,
+                                                child_parent_transform,
+                                                faces,
+                                                shapes,
+                                                texture,
+                                                tint,
+                                                scene,
+                                            );
+                                        }
+                                    }
+
+                                    process_face_accessory_children(
+                                        &root_node.children,
+                                        initial_parent_transform,
+                                        &mut faces,
+                                        &mut shapes,
+                                        &texture,
+                                        &tint,
+                                        &scene,
+                                    );
+                                }
+                            }
+                        } else {
+                            eprintln!("  Failed to load face accessory model: {:?}", model_path);
+                        }
+                    } // closes if let Some(model_path_str)
+                } else {
+                    println!("Face accessory {} not found in registry", cosmetic_id);
+                }
+            }
         }
     }
 
