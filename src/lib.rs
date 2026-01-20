@@ -34,6 +34,14 @@ pub fn render_blockymodel_to_png(
 
     let scene = scene::SceneGraph::from_blockymodel(&model)?;
 
+    let texture = if let Some(tex_path) = texture_path {
+        texture::Texture::from_file(tex_path)?
+    } else {
+        let texture_image =
+            image::RgbaImage::from_pixel(256, 256, image::Rgba([255, 255, 255, 255]));
+        texture::Texture::from_image(image::DynamicImage::ImageRgba8(texture_image))
+    };
+
     let visible_shapes = scene.get_visible_shapes();
     let mut faces = Vec::new();
     for (node, transform) in &visible_shapes {
@@ -44,14 +52,6 @@ pub fn render_blockymodel_to_png(
             }
         }
     }
-
-    let texture = if let Some(tex_path) = texture_path {
-        texture::Texture::from_file(tex_path)?
-    } else {
-        let texture_image =
-            image::RgbaImage::from_pixel(256, 256, image::Rgba([255, 255, 255, 255]));
-        texture::Texture::from_image(image::DynamicImage::ImageRgba8(texture_image))
-    };
 
     let camera = camera::Camera::default_isometric();
     renderer::render_scene(&faces, &texture, &camera, output_width, output_height)

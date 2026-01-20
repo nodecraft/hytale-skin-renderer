@@ -76,6 +76,7 @@ fn collect_all_shapes_from_node(
     node: &scene::SceneNode,
     faces: &mut Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)>,
     shapes: &mut Vec<models::Shape>,
+    texture_size: Option<(u32, u32)>,
 ) {
     if let Some(ref shape) = node.shape {
         if shape.visible {
@@ -88,12 +89,13 @@ fn collect_all_shapes_from_node(
     }
 
     for child in &node.children {
-        collect_all_shapes_from_node(child, faces, shapes);
+        collect_all_shapes_from_node(child, faces, shapes, texture_size);
     }
 }
 
 fn collect_body_parts(
     scene: &scene::SceneGraph,
+    texture_size: Option<(u32, u32)>,
 ) -> Vec<(geometry::Face, glam::Mat4, Option<models::Shape>)> {
     let mut faces = Vec::new();
     let mut shapes = Vec::new();
@@ -123,7 +125,7 @@ fn collect_body_parts(
     // Limbs (recursive)
     for name in ["R-Thigh", "L-Thigh", "R-Arm", "L-Arm"] {
         if let Some(node) = find_node_by_name(&scene.nodes, name) {
-            collect_all_shapes_from_node(node, &mut faces, &mut shapes);
+            collect_all_shapes_from_node(node, &mut faces, &mut shapes, texture_size);
         }
     }
 
@@ -253,7 +255,8 @@ fn main() {
         };
 
         // Collect geometry
-        let faces = collect_body_parts(&scene);
+        let texture_dims = texture.dimensions();
+        let faces = collect_body_parts(&scene, Some(texture_dims));
 
         // Render
         let frame_image = match renderer::render_scene_with_shape_debug(

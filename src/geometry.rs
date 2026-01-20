@@ -40,79 +40,91 @@ fn generate_box_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
     let offset = crate::math::vec3_from_blockymodel(shape.offset);
     let stretch = crate::math::vec3_from_blockymodel(shape.stretch);
 
-    // Scale around origin, translate by offset, then apply world transform
     let shape_transform = Mat4::from_translation(offset) * Mat4::from_scale(stretch);
     let final_transform = transform * shape_transform;
 
     let mut faces = Vec::new();
 
-    faces.push(create_face(
+    // Helper to compute UVs for a face
+    // Helper to compute UVs for a face
+    // We always use standard 0-1 UVs (QUAD_UVS) for the vertices.
+    // The rasterizer (sample_face_texture) will handle the actual texture layout mapping
+    // using the Face's texture_face name and the Shape's texture_layout.
+    let get_uvs = |_face_name: &str, _size_u: f32, _size_v: f32| -> [(f32, f32); 4] { QUAD_UVS };
+
+    faces.push(create_face_with_uvs(
         &[
             Vec3::new(-half_x, -half_y, half_z),
             Vec3::new(half_x, -half_y, half_z),
             Vec3::new(half_x, half_y, half_z),
             Vec3::new(-half_x, half_y, half_z),
         ],
+        &get_uvs("front", size.x, size.y),
         Vec3::new(0.0, 0.0, 1.0),
         "front",
         final_transform,
     ));
 
-    faces.push(create_face(
+    faces.push(create_face_with_uvs(
         &[
             Vec3::new(half_x, -half_y, -half_z),
             Vec3::new(-half_x, -half_y, -half_z),
             Vec3::new(-half_x, half_y, -half_z),
             Vec3::new(half_x, half_y, -half_z),
         ],
+        &get_uvs("back", size.x, size.y),
         Vec3::new(0.0, 0.0, -1.0),
         "back",
         final_transform,
     ));
 
-    faces.push(create_face(
+    faces.push(create_face_with_uvs(
         &[
             Vec3::new(half_x, -half_y, half_z),
             Vec3::new(half_x, -half_y, -half_z),
             Vec3::new(half_x, half_y, -half_z),
             Vec3::new(half_x, half_y, half_z),
         ],
+        &get_uvs("right", size.z, size.y),
         Vec3::new(1.0, 0.0, 0.0),
         "right",
         final_transform,
     ));
 
-    faces.push(create_face(
+    faces.push(create_face_with_uvs(
         &[
             Vec3::new(-half_x, -half_y, -half_z),
             Vec3::new(-half_x, -half_y, half_z),
             Vec3::new(-half_x, half_y, half_z),
             Vec3::new(-half_x, half_y, -half_z),
         ],
+        &get_uvs("left", size.z, size.y),
         Vec3::new(-1.0, 0.0, 0.0),
         "left",
         final_transform,
     ));
 
-    faces.push(create_face(
+    faces.push(create_face_with_uvs(
         &[
             Vec3::new(-half_x, half_y, half_z),
             Vec3::new(half_x, half_y, half_z),
             Vec3::new(half_x, half_y, -half_z),
             Vec3::new(-half_x, half_y, -half_z),
         ],
+        &get_uvs("top", size.x, size.z),
         Vec3::new(0.0, 1.0, 0.0),
         "top",
         final_transform,
     ));
 
-    faces.push(create_face(
+    faces.push(create_face_with_uvs(
         &[
             Vec3::new(-half_x, -half_y, -half_z),
             Vec3::new(half_x, -half_y, -half_z),
             Vec3::new(half_x, -half_y, half_z),
             Vec3::new(-half_x, -half_y, half_z),
         ],
+        &get_uvs("bottom", size.x, size.z),
         Vec3::new(0.0, -1.0, 0.0),
         "bottom",
         final_transform,
@@ -155,6 +167,8 @@ fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
 
     let shape_transform = Mat4::from_translation(offset) * Mat4::from_scale(stretch);
     let final_transform = transform * shape_transform;
+
+    let get_uvs = |_face_name: &str, _size_u: f32, _size_v: f32| -> [(f32, f32); 4] { QUAD_UVS };
 
     let (vertices, normal_vec, face_name) = match normal {
         QuadNormal::PosX => {
@@ -243,17 +257,48 @@ fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
         }
     };
 
-    let mut faces = vec![create_face(
+    let layout_exists = match face_name {
+        "right" => shape.texture_layout.right.is_some(),
+        "left" => shape.texture_layout.left.is_some(),
+        "top" => shape.texture_layout.top.is_some(),
+        "bottom" => shape.texture_layout.bottom.is_some(),
+        "front" => shape.texture_layout.front.is_some(),
+        "back" => shape.texture_layout.back.is_some(),
+        _ => false,
+    };
+
+    let final_face_name = if !layout_exists && shape.texture_layout.front.is_some() {
+        "front"
+    } else {
+        face_name
+    };
+
+    let mut faces = vec![create_face_with_uvs(
         &vertices,
+        &get_uvs(face_name, size.x, size.y), // Does this match all orientations?
+        // Box UVs use (x,y), (z,y), (x,z).
+        // For Quad:
+        // PosZ (Front): size.x, size.y
+        // NegZ (Back): size.x, size.y
+        // PosX (Right): size.z (depth), size.y
+        // NegX (Left): size.z, size.y
+        // PosY (Top): size.x, size.z
+        // NegY (Bottom): size.x, size.z
+        //
+        // So we need to select correct dimensions based on normal.
         normal_vec,
-        face_name,
+        final_face_name,
         final_transform,
     )];
 
     if shape.double_sided {
         let normal_vec_transformed = faces[0].vertices[0].normal;
-        let mut reversed_vertices = faces[0].vertices.clone();
-        reversed_vertices.reverse();
+
+        // Use explicit permutation for horizontal flip (0<->1, 2<->3)
+        // This ensures consistent winding and mirroring for Quads regardless of start vertex
+        let v = &faces[0].vertices;
+        let reversed_vertices = vec![v[1].clone(), v[0].clone(), v[3].clone(), v[2].clone()];
+
         let reversed_normal = -normal_vec_transformed;
         faces.push(Face {
             vertices: reversed_vertices
@@ -264,7 +309,7 @@ fn generate_quad_geometry(shape: &Shape, transform: Mat4) -> Vec<Face> {
                     uv: v.uv,
                 })
                 .collect(),
-            texture_face: face_name.to_string(),
+            texture_face: final_face_name.to_string(),
         });
     }
 
@@ -278,10 +323,6 @@ const QUAD_UVS: [(f32, f32); 4] = [
     (1.0, 0.0), // Top-right
     (0.0, 0.0), // Top-left
 ];
-
-fn create_face(positions: &[Vec3], normal: Vec3, texture_face: &str, transform: Mat4) -> Face {
-    create_face_with_uvs(positions, &QUAD_UVS, normal, texture_face, transform)
-}
 
 fn create_face_with_uvs(
     positions: &[Vec3],
@@ -569,5 +610,35 @@ mod tests {
             .fold(f32::NEG_INFINITY, f32::max);
         assert!((min_y - (-3.5)).abs() < 0.1);
         assert!((max_y - 3.5).abs() < 0.1);
+    }
+
+    #[test]
+    fn test_quad_texture_fallback_to_front() {
+        // Create a quad facing -Z (Back), which normally maps to "back" face
+        let mut shape = create_test_quad_shape(QuadNormal::NegZ);
+
+        // Setup texture layout to ONLY have "front"
+        shape.texture_layout = TextureLayout {
+            front: Some(crate::models::UvFace {
+                offset: crate::models::UvOffset { x: 0.0, y: 0.0 },
+                mirror: crate::models::UvMirror { x: false, y: false },
+                angle: crate::models::UvAngle(0),
+            }),
+            back: None, // Explicitly missing
+            left: None,
+            right: None,
+            top: None,
+            bottom: None,
+        };
+
+        let transform = Mat4::IDENTITY;
+        let faces = generate_geometry(&shape, transform);
+
+        assert_eq!(faces.len(), 1);
+        // Should have fallen back to "front"
+        assert_eq!(faces[0].texture_face, "front");
+
+        // Verify normal is still correct (-Z for back face)
+        assert!((faces[0].vertices[0].normal.z + 1.0).abs() < 0.001);
     }
 }

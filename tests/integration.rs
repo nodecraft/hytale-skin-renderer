@@ -26,7 +26,7 @@ fn test_render_empty_cube() {
     let mut faces = Vec::new();
     for (node, transform) in &visible_shapes {
         if let Some(ref shape) = node.shape {
-            let geometry = geometry::generate_geometry(shape, *transform);
+            let geometry = geometry::generate_geometry(shape, *transform, None);
             for face in geometry {
                 // Pass shape information along with face for texture layout
                 faces.push((face, *transform, Some(shape.clone())));
@@ -81,7 +81,7 @@ fn test_render_player_model() {
     let mut faces = Vec::new();
     for (node, transform) in &visible_shapes {
         if let Some(ref shape) = node.shape {
-            let geometry = geometry::generate_geometry(shape, *transform);
+            let geometry = geometry::generate_geometry(shape, *transform, None);
             for face in geometry {
                 // Pass shape information along with face for texture layout
                 faces.push((face, *transform, Some(shape.clone())));

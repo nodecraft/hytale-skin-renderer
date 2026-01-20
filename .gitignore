@@ -3,3 +3,5 @@ references/
 target/
 *.png
 *.gif
+*.txt
+*.log

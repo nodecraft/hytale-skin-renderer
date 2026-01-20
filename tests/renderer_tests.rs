@@ -48,7 +48,7 @@ fn create_test_texture() -> Texture {
 fn test_render_single_face() {
     let shape = create_test_shape();
     let transform = Mat4::IDENTITY;
-    let faces = generate_geometry(&shape, transform);
+    let faces = generate_geometry(&shape, transform, None);
 
     let texture = create_test_texture();
     let camera = Camera::default_isometric();
@@ -71,8 +71,8 @@ fn test_render_multiple_faces_with_depth_sorting() {
     let transform1 = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.0));
     let transform2 = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 5.0));
 
-    let faces1 = generate_geometry(&shape, transform1);
-    let faces2 = generate_geometry(&shape, transform2);
+    let faces1 = generate_geometry(&shape, transform1, None);
+    let faces2 = generate_geometry(&shape, transform2, None);
 
     let texture = create_test_texture();
     let camera = Camera::default_isometric();
@@ -106,7 +106,7 @@ fn test_handle_transparent_pixels() {
     let texture = Texture::from_image(image::DynamicImage::ImageRgba8(img));
 
     let shape = create_test_shape();
-    let faces = generate_geometry(&shape, Mat4::IDENTITY);
+    let faces = generate_geometry(&shape, Mat4::IDENTITY, None);
     let camera = Camera::default_isometric();
 
     let face_data: Vec<(Face, Mat4, Option<Shape>)> = faces
@@ -129,8 +129,8 @@ fn test_render_faces_in_correct_order() {
     let transform_back = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -5.0));
     let transform_front = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 5.0));
 
-    let faces_back = generate_geometry(&shape, transform_back);
-    let faces_front = generate_geometry(&shape, transform_front);
+    let faces_back = generate_geometry(&shape, transform_back, None);
+    let faces_front = generate_geometry(&shape, transform_front, None);
 
     let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
     face_data.extend(
@@ -158,8 +158,8 @@ fn test_handle_overlapping_faces() {
     let transform1 = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.0));
     let transform2 = Mat4::from_translation(glam::Vec3::new(2.0, 0.0, 0.0));
 
-    let faces1 = generate_geometry(&shape, transform1);
-    let faces2 = generate_geometry(&shape, transform2);
+    let faces1 = generate_geometry(&shape, transform1, None);
+    let faces2 = generate_geometry(&shape, transform2, None);
 
     let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
     face_data.extend(
@@ -188,8 +188,8 @@ fn test_zbuffer_render_order_independence() {
     let transform_back = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -10.0));
     let transform_front = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 10.0));
 
-    let faces_back = generate_geometry(&shape, transform_back);
-    let faces_front = generate_geometry(&shape, transform_front);
+    let faces_back = generate_geometry(&shape, transform_back, None);
+    let faces_front = generate_geometry(&shape, transform_front, None);
 
     // Render back-to-front order
     let mut face_data_btf: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
@@ -249,8 +249,8 @@ fn test_zbuffer_closer_face_wins() {
     let transform_far = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -20.0));
     let transform_near = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 20.0));
 
-    let faces_far = generate_geometry(&shape, transform_far);
-    let faces_near = generate_geometry(&shape, transform_near);
+    let faces_far = generate_geometry(&shape, transform_far, None);
+    let faces_near = generate_geometry(&shape, transform_near, None);
 
     // Render both
     let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
@@ -294,8 +294,8 @@ fn test_zbuffer_transparent_pixels_dont_block() {
     let transform_back = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -5.0));
     let transform_front = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 5.0));
 
-    let faces_back = generate_geometry(&shape, transform_back);
-    let faces_front = generate_geometry(&shape, transform_front);
+    let faces_back = generate_geometry(&shape, transform_back, None);
+    let faces_front = generate_geometry(&shape, transform_front, None);
 
     let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
 
@@ -335,8 +335,8 @@ fn test_zbuffer_handles_coplanar_faces() {
     // Two faces at the same depth
     let transform = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.0));
 
-    let faces1 = generate_geometry(&shape, transform);
-    let faces2 = generate_geometry(&shape, transform);
+    let faces1 = generate_geometry(&shape, transform, None);
+    let faces2 = generate_geometry(&shape, transform, None);
 
     let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
     face_data.extend(
@@ -368,7 +368,7 @@ fn test_zbuffer_multiple_overlapping_faces() {
     for (i, depth) in depths.iter().enumerate() {
         let offset = i as f32 * 0.5; // Slight offset so faces are visible
         let transform = Mat4::from_translation(glam::Vec3::new(offset, 0.0, *depth));
-        let faces = generate_geometry(&shape, transform);
+        let faces = generate_geometry(&shape, transform, None);
         face_data.extend(
             faces
                 .into_iter()
@@ -403,8 +403,8 @@ fn test_zbuffer_angled_faces() {
 
     let transform_flat = Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 5.0));
 
-    let faces_rotated = generate_geometry(&shape, transform_rotated);
-    let faces_flat = generate_geometry(&shape, transform_flat);
+    let faces_rotated = generate_geometry(&shape, transform_rotated, None);
+    let faces_flat = generate_geometry(&shape, transform_flat, None);
 
     let mut face_data: Vec<(Face, Mat4, Option<Shape>)> = Vec::new();
     face_data.extend(

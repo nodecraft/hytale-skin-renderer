@@ -198,8 +198,8 @@ pub fn attach_variant(
         if let Some(variant) = variants.get(variant_id) {
             println!("Applying variant: {} to cosmetic: {}", variant_id, def.id);
             let mut variant_def = def.clone();
-            variant_def.model = Some(variant.model.clone());
-            variant_def.greyscale_texture = Some(variant.greyscale_texture.clone());
+            variant_def.model = variant.model.clone();
+            variant_def.greyscale_texture = variant.greyscale_texture.clone();
 
             let vid = variant_def.id.clone();
             let mut temp_registry = HashMap::new();
@@ -430,6 +430,93 @@ pub fn attach_face_accessory(
                     }
                 } else {
                     eprintln!("  Failed to load face accessory model: {:?}", model_path);
+                }
+            }
+        }
+    }
+}
+
+pub fn attach_cape(
+    id_full: &str,
+    registry: &HashMap<String, cosmetics::CosmeticDefinition>,
+    scene: &scene::SceneGraph,
+    faces: &mut Vec<TintedFace>,
+    shapes: &mut Vec<models::Shape>,
+    tint_config: &renderer::TintConfig,
+) {
+    let parts: Vec<&str> = id_full.split('.').collect();
+    let cosmetic_id = parts[0];
+    let _color = parts.get(1); // Not really used for attachment logic, but used for tint resolution upstream
+    let variant_id = parts.get(2).copied();
+
+    if cosmetics::is_valid_cosmetic_id(cosmetic_id) {
+        if let Some(def) = registry.get(cosmetic_id) {
+            // Determine which model/texture to use (base or variant)
+            let (model_path_str, texture_path_str) = if let Some(v_id) = variant_id {
+                if let Some(variants) = &def.variants {
+                    if let Some(variant) = variants.get(v_id) {
+                        (variant.model.clone(), variant.greyscale_texture.clone())
+                    } else {
+                        (def.model.clone(), def.greyscale_texture.clone())
+                    }
+                } else {
+                    (def.model.clone(), def.greyscale_texture.clone())
+                }
+            } else {
+                (def.model.clone(), def.greyscale_texture.clone())
+            };
+
+            if let Some(m_path) = model_path_str {
+                let model_path = Path::new("assets/Common").join(m_path);
+                if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
+                    let texture = if let Some(t_path) = texture_path_str {
+                        let tex_path = Path::new("assets/Common").join(t_path);
+                        texture::Texture::from_file(&tex_path).ok().map(Arc::new)
+                    } else {
+                        None
+                    };
+
+                    // Determine tint
+                    let tint = match def.gradient_set.as_deref() {
+                        Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
+                        _ => tint_config.cape.as_ref().map(|t| Arc::new(t.clone())),
+                    };
+
+                    // Attach to scene
+                    for root_node in &model.nodes {
+                        // Capes usually attach to "Body" (UpperBody? Chest?) or have their own logic.
+                        // Standard cosmetics attach by matching root node name to scene node name.
+                        if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name)
+                        {
+                            let anchor_offset = if let Some(ref s) = anchor_node.shape {
+                                glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                            } else {
+                                glam::Vec3::ZERO
+                            };
+                            let initial_parent_transform =
+                                anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
+
+                            process_children(
+                                &root_node.children,
+                                initial_parent_transform,
+                                faces,
+                                shapes,
+                                &texture,
+                                &tint,
+                                tint_config,
+                                false, // check_tint_config = false for capes to avoid skin tinting
+                                false, // is_face
+                                scene,
+                            );
+                        } else {
+                            eprintln!(
+                                "    Warning: Anchor node {} not found for cape",
+                                root_node.name
+                            );
+                        }
+                    }
+                } else {
+                    eprintln!("  Failed to load cape model: {:?}", model_path);
                 }
             }
         }

@@ -36,7 +36,23 @@ You need to add a definition entry to the appropriate JSON file in `assets/Cosme
 
 *   **Id**: Unique identifier for the item. This is what you put in `skin.json`.
 *   **Model/GreyscaleTexture**: Paths relative to `assets/Common`.
-*   **GradientSet**: (Optional) The name of the tint gradient set to use (e.g., "Skin", "Hair", "Colored_Cotton").
+*   **GradientSet**: (Optional) The name of the tint gradient set to use (e.g., "Skin", "Hair", "Colored_Cotton", "Faded_Leather"). If omitted, the default used in code for that category (if any) will be used.
+*   **Textures**: (Optional) For non-tintable variants, you can specify direct texture paths mapped by color name.
+
+**Example with Direct Textures (e.g., EyePatch):**
+```json
+{
+  "Id": "EyePatch",
+  "Name": "avatarCustomization.faceaccessory.EyePatch.name",
+  "Model": "Cosmetics/Face_Accessories/EyePatch.blockymodel",
+  "Textures": {
+    "Black": {
+      "Texture": "Cosmetics/Face_Accessories/EyePatch_Texture.png",
+      "BaseColor": ["#000000"]
+    }
+  }
+}
+```
 
 ### Step 3: Test It
 
@@ -119,6 +135,12 @@ if let Some(ref id) = config.skin.cape {
         &self.tint_config,
     );
 }
+
+// Special case: Dynamic GradientSet support
+// The BodyRenderer automatically resolves the correct GradientSet via ResolvedTints::from_skin_config
+// which now queries the CosmeticRegistry.
+// Ensure your cosmetic category is added to the resolve_gradient_set logic in `src/skin.rs`
+// if it needs custom gradient support!
 ```
 
 > [!TIP]

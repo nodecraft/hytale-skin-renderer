@@ -18,12 +18,17 @@ fn main() -> Result<()> {
     println!("Loading cosmetic registry...");
     let registry = Arc::new(cosmetics::CosmeticRegistry::load_from_assets(assets_dir)?);
 
+    let image = image::open(&player_texture_path)
+        .map_err(|e| crate::Error::Parse(format!("Failed to load texture: {}", e)))?;
+    let texture_dimensions = hytale_skin_renderer::texture::Texture::from_image(image).dimensions();
+
     println!("Initializing body renderer...");
     let renderer = render_pipeline::BodyRenderer::new(
         &model_path,
         &anim_path,
         registry,
         Some(&fallbacks_path),
+        texture_dimensions,
     )?;
 
     println!("Applying skin configuration...");

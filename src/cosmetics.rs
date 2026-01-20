@@ -32,8 +32,9 @@ pub struct TextureVariant {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct CosmeticVariant {
-    pub model: String,
-    pub greyscale_texture: String,
+    pub model: Option<String>,
+    pub greyscale_texture: Option<String>,
+    pub textures: Option<HashMap<String, TextureVariant>>,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +48,7 @@ pub struct CosmeticRegistry {
     pub facial_hair: HashMap<String, CosmeticDefinition>,
     pub underwear: HashMap<String, CosmeticDefinition>,
     pub face_accessories: HashMap<String, CosmeticDefinition>,
+    pub capes: HashMap<String, CosmeticDefinition>,
 }
 
 pub fn is_valid_cosmetic_id(id: &str) -> bool {
@@ -65,6 +67,8 @@ impl CosmeticRegistry {
                     for cosmetic in cosmetics {
                         map.insert(cosmetic.id.clone(), cosmetic);
                     }
+                } else {
+                    eprintln!("Failed to parse cosmetics from {}", path);
                 }
             }
             map
@@ -80,6 +84,7 @@ impl CosmeticRegistry {
             facial_hair: load_file("Cosmetics/CharacterCreator/FacialHair.json"),
             underwear: load_file("Cosmetics/CharacterCreator/Underwear.json"),
             face_accessories: load_file("Cosmetics/CharacterCreator/FaceAccessory.json"),
+            capes: load_file("Cosmetics/CharacterCreator/Capes.json"),
         })
     }
 

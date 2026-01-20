@@ -14,6 +14,7 @@ pub struct BodyRenderer {
     pub faces: Vec<TintedFace>,
     pub shapes: Vec<models::Shape>,
     pub fallbacks: HashMap<String, String>,
+    pub player_texture_dimensions: (u32, u32),
 }
 
 impl BodyRenderer {
@@ -22,6 +23,7 @@ impl BodyRenderer {
         anim_path: &Path,
         registry: Arc<cosmetics::CosmeticRegistry>,
         fallbacks_path: Option<&Path>,
+        player_texture_dimensions: (u32, u32),
     ) -> crate::Result<Self> {
         let model = models::parse_blockymodel_from_file(model_path)
             .map_err(|e| crate::Error::Parse(e.to_string()))?;
@@ -53,6 +55,7 @@ impl BodyRenderer {
             faces: Vec::new(),
             shapes: Vec::new(),
             fallbacks,
+            player_texture_dimensions,
         })
     }
 
@@ -64,7 +67,8 @@ impl BodyRenderer {
         let skin_config = skin::SkinConfig::from_file(skin_config_path)
             .map_err(|e| crate::Error::Parse(e.to_string()))?; // Simplification
 
-        let tints = skin::ResolvedTints::from_skin_config(&skin_config, tint_base_path);
+        let tints =
+            skin::ResolvedTints::from_skin_config(&skin_config, tint_base_path, &self.registry);
 
         let skin_tint = texture::TintGradient::from_file(&tints.skin_tone)?;
         self.tint_config = renderer::TintConfig::with_skin(skin_tint);
@@ -252,6 +256,18 @@ impl BodyRenderer {
             cosmetic_attachment::attach_face_accessory(
                 id_full,
                 &self.registry.face_accessories,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Cape
+        if let Some(ref id_full) = config.skin.cape {
+            cosmetic_attachment::attach_cape(
+                id_full,
+                &self.registry.capes,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,

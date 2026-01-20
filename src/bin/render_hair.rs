@@ -168,14 +168,22 @@ fn main() {
     let scene = scene::SceneGraph::from_blockymodel(&model).unwrap();
 
     let skin_config = skin::SkinConfig::from_file(Path::new("skin.json")).unwrap();
-    let tints =
-        skin::ResolvedTints::from_skin_config(&skin_config, &assets_path.join("TintGradients"));
+    let tints = skin::ResolvedTints::from_skin_config(
+        &skin_config,
+        &assets_path.join("TintGradients"),
+        &registry,
+    );
 
     let skin_tint = texture::TintGradient::from_file(&tints.skin_tone).unwrap();
     let mut tint_config = renderer::TintConfig::with_skin(skin_tint);
     tint_config.apply_resolved_tints(&tints);
 
     let mut faces: Vec<TintedFace> = Vec::new();
+
+    let player_texture = texture::Texture::from_file(
+        &assets_path.join("Characters/Player_Textures/Player_Greyscale.png"),
+    )
+    .unwrap();
 
     // Add player body parts
     let body_nodes = ["Head", "Torso", "Neck", "Pelvis", "Chest", "Belly"];
@@ -230,8 +238,8 @@ fn main() {
                     if let Some(variant) = variants.get(v_id) {
                         println!("Using variant: {}", v_id);
                         let mut variant_def = def.clone();
-                        variant_def.model = Some(variant.model.clone());
-                        variant_def.greyscale_texture = Some(variant.greyscale_texture.clone());
+                        variant_def.model = variant.model.clone();
+                        variant_def.greyscale_texture = variant.greyscale_texture.clone();
                         attach_cosmetic(
                             &variant_def,
                             &scene,
@@ -295,10 +303,6 @@ fn main() {
         });
     }
 
-    let player_texture = texture::Texture::from_file(
-        &assets_path.join("Characters/Player_Textures/Player_Greyscale.png"),
-    )
-    .unwrap();
     let camera = camera::Camera::new(
         glam::Vec3::new(40.0, 100.0, 40.0),
         glam::Vec3::new(0.0, 95.0, 0.0),

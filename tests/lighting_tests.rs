@@ -77,7 +77,7 @@ fn test_render_with_lighting_enabled() {
     let mut config_lit = RenderConfig::default();
     config_lit.light_config.enabled = true;
 
-    let faces = generate_geometry(&shape, Mat4::IDENTITY);
+    let faces = generate_geometry(&shape, Mat4::IDENTITY, None);
     let face_data: Vec<_> = faces
         .into_iter()
         .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
@@ -116,7 +116,7 @@ fn test_render_with_lighting_disabled() {
     let mut config_flat = RenderConfig::default();
     config_flat.light_config.enabled = false;
 
-    let faces = generate_geometry(&shape, Mat4::IDENTITY);
+    let faces = generate_geometry(&shape, Mat4::IDENTITY, None);
     let face_data: Vec<_> = faces
         .into_iter()
         .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
@@ -150,7 +150,7 @@ fn test_top_face_brighter_than_bottom() {
     // Render with Minecraft-style lighting (from above)
     let config = RenderConfig::default(); // Uses default lighting
 
-    let faces = generate_geometry(&shape, Mat4::IDENTITY);
+    let faces = generate_geometry(&shape, Mat4::IDENTITY, None);
     let face_data: Vec<_> = faces
         .into_iter()
         .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))

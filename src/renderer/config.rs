@@ -12,6 +12,8 @@ pub struct TintConfig {
     pub hair: Option<TintGradient>,
     /// Tint for underwear (used for thigh blending) - brightness is automatically applied
     pub underwear: Option<TintGradient>,
+    /// Tint for cape
+    pub cape: Option<TintGradient>,
 }
 
 impl Default for TintConfig {
@@ -21,6 +23,7 @@ impl Default for TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
+            cape: None,
         }
     }
 }
@@ -33,6 +36,7 @@ impl TintConfig {
             eyes: None,
             hair: None,
             underwear: None,
+            cape: None,
         }
     }
 
@@ -86,6 +90,7 @@ impl TintConfig {
         apply_optional_tint(&resolved.eye_color, &mut self.eyes);
         apply_optional_tint(&resolved.hair_color, &mut self.hair);
         apply_optional_tint(&resolved.underwear_color, &mut self.underwear);
+        apply_optional_tint(&resolved.cape_color, &mut self.cape);
     }
 }
 

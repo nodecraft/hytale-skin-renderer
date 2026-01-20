@@ -32,7 +32,7 @@ fn test_double_sided_quad_uvs() {
     };
 
     let transform = Mat4::IDENTITY;
-    let faces = generate_geometry(&shape, transform);
+    let faces = generate_geometry(&shape, transform, None);
 
     // Should have 2 faces (front and back)
     assert_eq!(faces.len(), 2);
@@ -46,11 +46,13 @@ fn test_double_sided_quad_uvs() {
     assert_eq!(back_face.texture_face, "front");
 
     // UVs should be identical (not mirrored or default)
+    // UVs should match the horizontal flip permutation:
+    // Front: 0, 1, 2, 3
+    // Back:  1, 0, 3, 2
+    let permutation = [1, 0, 3, 2];
     for i in 0..4 {
-        // Front face vertices are 0, 1, 2, 3
-        // Back face vertices are reversed: 3, 2, 1, 0
-        let front_uv = front_face.vertices[i].uv;
-        let back_uv = back_face.vertices[3 - i].uv;
-        assert_eq!(front_uv, back_uv, "UV mismatch at vertex {}", i);
+        let front_uv = front_face.vertices[permutation[i]].uv;
+        let back_uv = back_face.vertices[i].uv;
+        assert_eq!(front_uv, back_uv, "UV mismatch at back vertex {}", i);
     }
 }

@@ -71,13 +71,13 @@ pub struct Shape {
     #[serde(rename = "type")]
     pub shape_type: ShapeType,
     pub settings: ShapeSettings,
-    #[serde(default = "default_unwrap_mode")]
+    #[serde(default = "default_unwrap_mode", rename = "unwrapMode")]
     pub unwrap_mode: String,
     #[serde(default = "default_true")]
     pub visible: bool,
-    #[serde(default)]
+    #[serde(default, rename = "doubleSided")]
     pub double_sided: bool,
-    #[serde(default = "default_shading_mode")]
+    #[serde(default = "default_shading_mode", rename = "shadingMode")]
     pub shading_mode: String,
 }
 

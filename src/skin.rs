@@ -54,7 +54,7 @@ pub struct SkinData {
     pub skin_feature: Option<String>,
     /// Gloves style
     pub gloves: Option<String>,
-    /// Cape style
+    /// Cape style: "Cape_Royal_Emissary.Black.NoNeck" -> No Neck Variant of Cape Royal Emissary Black
     pub cape: Option<String>,
 }
 
@@ -84,12 +84,58 @@ pub struct ResolvedTints {
     pub hair_color: Option<PathBuf>,
     /// Underwear color gradient path (for pelvis area)
     pub underwear_color: Option<PathBuf>,
+    /// Some Face Accessories are tintable, so we need to resolve the tint gradient path for them
+    pub face_accessory_color: Option<PathBuf>,
+    /// Cape color gradient path (or header color)
+    pub cape_color: Option<PathBuf>,
 }
 
 impl ResolvedTints {
     /// Resolve tint gradient paths from skin configuration
-    pub fn from_skin_config(config: &SkinConfig, base_path: &Path) -> Self {
+    pub fn from_skin_config(
+        config: &SkinConfig,
+        base_path: &Path,
+        registry: &crate::cosmetics::CosmeticRegistry,
+    ) -> Self {
         let skin_data = &config.skin;
+
+        // Helper to resolve gradient set from registry
+        let resolve_gradient_set = |cosmetic_id: Option<&String>,
+                                    registry_map: &std::collections::HashMap<
+            String,
+            crate::cosmetics::CosmeticDefinition,
+        >,
+                                    default_set: Option<&str>|
+         -> Option<PathBuf> {
+            let full_id = cosmetic_id?;
+            // "WavyShort.BrownDark" -> "WavyShort"
+            let id = full_id.split('.').next().unwrap_or(full_id);
+            // "WavyShort.BrownDark" -> "BrownDark"
+            // "Cape.Black.NoNeck" -> "Black" (second part)
+            let parts: Vec<&str> = full_id.split('.').collect();
+            let color_part = if parts.len() >= 2 {
+                parts[1]
+            } else {
+                parts[0] // fallback or handle as "no color"? logic was just last() before
+            };
+
+            let def = registry_map.get(id)?;
+
+            let gradient_set = def.gradient_set.as_deref().or(default_set)?;
+
+            // If the cosmetic defines direct textures (like Face Accessory), we might not need a gradient set if it's not tintable
+            // But if it IS tintable, it will have a gradient set.
+
+            // Handle color name to file conversion
+            // "BrownDark" -> "Brown_Dark"
+            let color_file = camel_to_snake_case(color_part);
+
+            Some(
+                base_path
+                    .join(gradient_set)
+                    .join(format!("{}.png", color_file)),
+            )
+        };
 
         // Parse bodyCharacteristic: "Default.10" -> "10"
         let skin_tone_num = skin_data
@@ -101,28 +147,32 @@ impl ResolvedTints {
             .join("Skin_Tones")
             .join(format!("{}.png", skin_tone_num));
 
-        // Parse eyes: "Plain_Eyes.Turquoise" -> "Turquoise"
-        let eye_color = skin_data.eyes.as_ref().map(|eyes| {
-            let color = eyes.split('.').last().unwrap_or("Turquoise");
-            base_path.join("Eyes").join(format!("{}.png", color))
-        });
+        let eye_color = resolve_gradient_set(skin_data.eyes.as_ref(), &registry.eyes, Some("Eyes"));
 
         // Parse haircut: "WavyShort.BrownDark" -> "Brown_Dark" (with underscore)
-        let hair_color = skin_data.haircut.as_ref().map(|haircut| {
-            let color = haircut.split('.').last().unwrap_or("Brown");
-            // Convert camelCase to snake_case for file lookup
-            let color_file = camel_to_snake_case(color);
-            base_path.join("Hair").join(format!("{}.png", color_file))
-        });
+        // Haircuts uses "Hair" gradient set typically
+        let hair_color =
+            resolve_gradient_set(skin_data.haircut.as_ref(), &registry.haircuts, Some("Hair"));
 
         // Parse underwear: "Bra.Blue" -> "Blue"
         // Underwear uses Colored_Cotton gradient set
-        let underwear_color = skin_data.underwear.as_ref().map(|underwear| {
-            let color = underwear.split('.').last().unwrap_or("Blue");
-            base_path
-                .join("Colored_Cotton")
-                .join(format!("{}.png", color))
-        });
+        let underwear_color = resolve_gradient_set(
+            skin_data.underwear.as_ref(),
+            &registry.underwear,
+            Some("Colored_Cotton"),
+        );
+
+        // Face Accessory
+        let face_accessory_color = resolve_gradient_set(
+            skin_data.face_accessory.as_ref(),
+            &registry.face_accessories,
+            None,
+        );
+
+        // Cape: "Cape_Royal.Black.NoNeck"
+        // Capes typically use a gradient set from registry, or fall back to 'Colored_Cotton' or similar if not specified?
+        // Actually many capes have "GradientSet", e.g. "Colored_Cotton".
+        let cape_color = resolve_gradient_set(skin_data.cape.as_ref(), &registry.capes, None);
 
         ResolvedTints {
             base_path: base_path.to_path_buf(),
@@ -130,6 +180,8 @@ impl ResolvedTints {
             eye_color,
             hair_color,
             underwear_color,
+            face_accessory_color,
+            cape_color,
         }
     }
 }
@@ -149,6 +201,89 @@ fn camel_to_snake_case(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cosmetics::{CosmeticDefinition, CosmeticRegistry};
+    use std::collections::HashMap;
+
+    fn mock_registry() -> CosmeticRegistry {
+        let mut registry = CosmeticRegistry {
+            faces: HashMap::new(),
+            eyes: HashMap::new(),
+            eyebrows: HashMap::new(),
+            mouths: HashMap::new(),
+            ears: HashMap::new(),
+            haircuts: HashMap::new(),
+            facial_hair: HashMap::new(),
+            underwear: HashMap::new(),
+            face_accessories: HashMap::new(),
+            capes: HashMap::new(),
+        };
+
+        // Mock Haircut
+        registry.haircuts.insert(
+            "WavyShort".to_string(),
+            CosmeticDefinition {
+                id: "WavyShort".to_string(),
+                gradient_set: Some("Hair".to_string()),
+                hair_type: None,
+                requires_generic_haircut: None,
+                name: None,
+                model: None,
+                greyscale_texture: None,
+                variants: None,
+                textures: None,
+            },
+        );
+
+        // Mock Underwear
+        registry.underwear.insert(
+            "Bra".to_string(),
+            CosmeticDefinition {
+                id: "Bra".to_string(),
+                gradient_set: Some("Colored_Cotton".to_string()),
+                hair_type: None,
+                requires_generic_haircut: None,
+                name: None,
+                model: None,
+                greyscale_texture: None,
+                variants: None,
+                textures: None,
+            },
+        );
+
+        // Mock Face Accessory with custom gradient set
+        registry.face_accessories.insert(
+            "Goggles".to_string(),
+            CosmeticDefinition {
+                id: "Goggles".to_string(),
+                gradient_set: Some("Faded_Leather".to_string()),
+                hair_type: None,
+                requires_generic_haircut: None,
+                name: None,
+                model: None,
+                greyscale_texture: None,
+                variants: None,
+                textures: None,
+            },
+        );
+
+        // Mock Eyes
+        registry.eyes.insert(
+            "Plain_Eyes".to_string(),
+            CosmeticDefinition {
+                id: "Plain_Eyes".to_string(),
+                gradient_set: Some("Eyes".to_string()),
+                hair_type: None,
+                requires_generic_haircut: None,
+                name: None,
+                model: None,
+                greyscale_texture: None,
+                variants: None,
+                textures: None,
+            },
+        );
+
+        registry
+    }
 
     #[test]
     fn test_parse_skin_json() {
@@ -181,6 +316,10 @@ mod tests {
         assert_eq!(config.skin.body_characteristic, "Default.10");
         assert_eq!(config.skin.eyes, Some("Plain_Eyes.Turquoise".to_string()));
         assert_eq!(config.skin.haircut, Some("WavyShort.BrownDark".to_string()));
+        assert_eq!(
+            config.skin.cape,
+            Some("Cape_Wasteland_Marauder.Red.NoNeck".to_string())
+        );
     }
 
     #[test]
@@ -195,7 +334,9 @@ mod tests {
         }"#;
 
         let config = SkinConfig::from_str(json).unwrap();
-        let tints = ResolvedTints::from_skin_config(&config, Path::new("assets/TintGradients"));
+        let registry = mock_registry();
+        let tints =
+            ResolvedTints::from_skin_config(&config, Path::new("assets/TintGradients"), &registry);
 
         assert!(tints.skin_tone.ends_with("Skin_Tones/10.png"));
         assert!(tints
@@ -213,6 +354,28 @@ mod tests {
             .as_ref()
             .unwrap()
             .ends_with("Colored_Cotton/Blue.png"));
+    }
+
+    #[test]
+    fn test_resolve_tints_dynamic() {
+        let json = r#"{
+             "skin": {
+                 "bodyCharacteristic": "Default.10",
+                 "faceAccessory": "Goggles.Brown"
+             }
+         }"#;
+
+        let config = SkinConfig::from_str(json).unwrap();
+        let registry = mock_registry();
+        let tints =
+            ResolvedTints::from_skin_config(&config, Path::new("assets/TintGradients"), &registry);
+
+        // Should use Faded_Leather from mock registry for Goggles
+        assert!(tints
+            .face_accessory_color
+            .as_ref()
+            .unwrap()
+            .ends_with("Faded_Leather/Brown.png"));
     }
 
     #[test]
