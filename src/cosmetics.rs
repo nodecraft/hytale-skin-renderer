@@ -36,57 +36,54 @@ pub struct CosmeticVariant {
     pub greyscale_texture: String,
 }
 
+#[derive(Debug, Clone)]
 pub struct CosmeticRegistry {
+    pub faces: HashMap<String, CosmeticDefinition>,
+    pub eyes: HashMap<String, CosmeticDefinition>,
+    pub eyebrows: HashMap<String, CosmeticDefinition>,
+    pub mouths: HashMap<String, CosmeticDefinition>,
+    pub ears: HashMap<String, CosmeticDefinition>,
     pub haircuts: HashMap<String, CosmeticDefinition>,
-    pub face_features: HashMap<String, CosmeticDefinition>, // eyes, eyebrows, etc.
+    pub facial_hair: HashMap<String, CosmeticDefinition>,
+    pub underwear: HashMap<String, CosmeticDefinition>,
+    pub face_accessories: HashMap<String, CosmeticDefinition>,
+}
+
+pub fn is_valid_cosmetic_id(id: &str) -> bool {
+    !id.is_empty() && id != "null"
 }
 
 impl CosmeticRegistry {
     pub fn load_from_assets(assets_path: &Path) -> Result<Self> {
-        let mut haircuts = HashMap::new();
-        let mut face_features = HashMap::new();
-
-        let haircut_path = assets_path.join("Cosmetics/CharacterCreator/Haircuts.json");
-        if let Ok(file) = File::open(&haircut_path) {
-            let reader = BufReader::new(file);
-            let list: Vec<CosmeticDefinition> =
-                serde_json::from_reader(reader).map_err(|e| crate::Error::Parse(e.to_string()))?;
-            for item in list {
-                haircuts.insert(item.id.clone(), item);
-            }
-        }
-
-        let face_files = [
-            "Cosmetics/CharacterCreator/Faces.json",
-            "Cosmetics/CharacterCreator/Eyes.json",
-            "Cosmetics/CharacterCreator/Eyebrows.json",
-            "Cosmetics/CharacterCreator/Mouths.json",
-            "Cosmetics/CharacterCreator/Ears.json",
-        ];
-
-        for path_str in face_files {
-            let path = assets_path.join(path_str);
-            if let Ok(file) = File::open(&path) {
+        let load_file = |path: &str| -> HashMap<String, CosmeticDefinition> {
+            let mut map = HashMap::new();
+            let full_path = assets_path.join(path);
+            if let Ok(file) = File::open(&full_path) {
                 let reader = BufReader::new(file);
-                if let Ok(list) = serde_json::from_reader::<_, Vec<CosmeticDefinition>>(reader) {
-                    for item in list {
-                        face_features.insert(item.id.clone(), item);
+                if let Ok(cosmetics) = serde_json::from_reader::<_, Vec<CosmeticDefinition>>(reader)
+                {
+                    for cosmetic in cosmetics {
+                        map.insert(cosmetic.id.clone(), cosmetic);
                     }
                 }
             }
-        }
+            map
+        };
 
         Ok(Self {
-            haircuts,
-            face_features,
+            faces: load_file("Cosmetics/CharacterCreator/Faces.json"),
+            eyes: load_file("Cosmetics/CharacterCreator/Eyes.json"),
+            eyebrows: load_file("Cosmetics/CharacterCreator/Eyebrows.json"),
+            mouths: load_file("Cosmetics/CharacterCreator/Mouths.json"),
+            ears: load_file("Cosmetics/CharacterCreator/Ears.json"),
+            haircuts: load_file("Cosmetics/CharacterCreator/Haircuts.json"),
+            facial_hair: load_file("Cosmetics/CharacterCreator/FacialHair.json"),
+            underwear: load_file("Cosmetics/CharacterCreator/Underwear.json"),
+            face_accessories: load_file("Cosmetics/CharacterCreator/FaceAccessory.json"),
         })
     }
 
     pub fn get_haircut(&self, id: &str) -> Option<&CosmeticDefinition> {
         self.haircuts.get(id)
-    }
-
-    pub fn get_face_feature(&self, id: &str) -> Option<&CosmeticDefinition> {
-        self.face_features.get(id)
     }
 }
