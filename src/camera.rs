@@ -32,6 +32,19 @@ impl Camera {
         }
     }
 
+    /// Create a camera preset for front-right view of characters
+    /// Positioned to show the character's front and right side with a downward angle
+    pub fn front_right_view() -> Self {
+        Camera {
+            position: Vec3::new(65.0, 75.0, 75.0),
+            target: Vec3::new(0.0, 63.5, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            ortho_size: 140.0,
+            near: 0.1,
+            far: 1000.0,
+        }
+    }
+
     /// Create a camera with custom position and target
     pub fn new(position: Vec3, target: Vec3, ortho_size: f32) -> Self {
         Camera {

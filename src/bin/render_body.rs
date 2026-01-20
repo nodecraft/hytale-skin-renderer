@@ -30,11 +30,7 @@ fn main() -> Result<()> {
     let renderer = renderer.with_skin_config(&skin_config_path, &tint_gradients_path)?;
 
     println!("Rendering scene...");
-    let camera = camera::Camera::new(
-        glam::Vec3::new(80.0, 50.0, 80.0),
-        glam::Vec3::new(0.0, 60.0, 0.0),
-        140.0,
-    );
+    let camera = camera::Camera::front_right_view();
     let image = renderer.render(&camera, 1024, 1024, &player_texture_path)?;
 
     println!("Saving output to {:?}", output_path);
