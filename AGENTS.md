@@ -1,5 +1,8 @@
 # Repository Guidelines
 
+## NOTE: ALL FILES INSIDE OF THE `assets/` FOLDER ARE PROTECTED AND SHOULD NOT BE MODIFIED. THESE ARE CORE GAME ASSETS AND ARE IMMUTABLE.
+## NOTE: ALL FILES INSIDE OF THE `references/` FOLDER ARE PROTECTED AND SHOULD NOT BE MODIFIED. THESE ARE CORE GAME ASSETS AND ARE IMMUTABLE.
+
 ## Project Structure & Module Organization
 - `src/` contains the core library (renderer, scene graph, models, animation, texture, output).
 - `src/bin/` holds CLI tools: `hytale-renderer` (main entry), `render-animation`, `render-gif`, and `render-pelvis`.

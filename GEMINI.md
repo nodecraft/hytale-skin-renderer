@@ -1,5 +1,8 @@
 # Hytale Skin Renderer
 
+## NOTE: ALL FILES INSIDE OF THE `assets/` FOLDER ARE PROTECTED AND SHOULD NOT BE MODIFIED. THESE ARE CORE GAME ASSETS AND ARE IMMUTABLE.
+## NOTE: ALL FILES INSIDE OF THE `references/` FOLDER ARE PROTECTED AND SHOULD NOT BE MODIFIED. THESE ARE CORE GAME ASSETS AND ARE IMMUTABLE.
+
 ## Project Overview
 This project is a Rust-based tool designed to parse and render Hytale `.blockymodel` files. It produces PNG images or GIFs, allowing for the visualization of Hytale skins and animations. The core logic handles geometry generation, scene graph construction, and software-based rendering.
 
