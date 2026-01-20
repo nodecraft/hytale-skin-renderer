@@ -16,6 +16,10 @@ use image::RgbaImage;
 use super::config::{RenderConfig, TintConfig};
 use super::math::barycentric_coords;
 
+/// Small depth bias to prevent Z-fighting between coplanar surfaces.
+/// A surface must be this much closer than the current depth to overwrite it.
+const DEPTH_BIAS: f32 = 0.001;
+
 /// Render a triangle with depth buffer, texture sampling, and optional tinting
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_triangle_tinted(
@@ -63,7 +67,7 @@ pub(crate) fn render_triangle_tinted(
                 let depth = bary_w * z0 + bary_v * z1 + bary_u * z2;
                 let buffer_index = (y * output_width + x) as usize;
 
-                if depth < depth_buffer[buffer_index] {
+                if depth < depth_buffer[buffer_index] - DEPTH_BIAS {
                     // Interpolate UV coordinates (vertex weights: v0=w, v1=v, v2=u)
                     let tex_u = bary_w * uv0_u + bary_v * uv1_u + bary_u * uv2_u;
                     let tex_v = bary_w * uv0_v + bary_v * uv1_v + bary_u * uv2_v;
