@@ -90,6 +90,7 @@ pub fn add_single_shape_tinted(
 pub fn load_and_attach_cosmetic(
     cosmetic_id: &str,
     registry: &HashMap<String, cosmetics::CosmeticDefinition>,
+    _gradient_sets: &HashMap<String, cosmetics::GradientSet>,
     scene: &scene::SceneGraph,
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
@@ -117,6 +118,14 @@ pub fn load_and_attach_cosmetic(
                 Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
                 Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
                 Some("Eyes_Gradient") => tint_config.eyes.as_ref().map(|t| Arc::new(t.clone())),
+                Some(_set_id) => {
+                    // Try to find a default tint for this set?
+                    // Usually this function (`load_and_attach_cosmetic`) is for simple attachments without color params.
+                    // So we probably don't have a specific color to look up.
+                    // But if it needs a tint from a set, we might default to something?
+                    // For now, let's keep the None behavior unless we want to default to "Black" or similar.
+                    None
+                }
                 _ => None,
             };
 
@@ -156,6 +165,7 @@ pub fn attach_variant(
     def: &cosmetics::CosmeticDefinition,
     variant_id: &str,
     _registry: &HashMap<String, cosmetics::CosmeticDefinition>,
+    gradient_sets: &HashMap<String, cosmetics::GradientSet>,
     scene: &scene::SceneGraph,
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
@@ -171,7 +181,15 @@ pub fn attach_variant(
             let mut temp_registry = HashMap::new();
             temp_registry.insert(vid.clone(), variant_def);
 
-            load_and_attach_cosmetic(&vid, &temp_registry, scene, faces, shapes, tint_config);
+            load_and_attach_cosmetic(
+                &vid,
+                &temp_registry,
+                gradient_sets,
+                scene,
+                faces,
+                shapes,
+                tint_config,
+            );
         }
     }
 }
@@ -300,6 +318,7 @@ fn process_children(
 pub fn attach_cosmetic(
     id_full: &str,
     registry: &HashMap<String, cosmetics::CosmeticDefinition>,
+    gradient_sets: &HashMap<String, cosmetics::GradientSet>,
     scene: &scene::SceneGraph,
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
@@ -378,12 +397,48 @@ pub fn attach_cosmetic(
                         Some(other_gradient) => {
                             // Try to load dynamic gradient if color is known
                             if let Some(color) = color_id {
-                                let gradient_path = Path::new("assets/Common/TintGradients")
-                                    .join(other_gradient)
-                                    .join(format!("{}.png", color));
-                                texture::TintGradient::from_file(&gradient_path)
-                                    .ok()
-                                    .map(Arc::new)
+                                // CHANGED: Use registry lookup first
+                                if let Some(set) = gradient_sets.get(other_gradient) {
+                                    if let Some(grad_def) = set.gradients.get(color) {
+                                        if let Some(texture_path_str) = &grad_def.texture {
+                                            // Handle relative paths that might overlap with base assumptions
+                                            // texture_path_str likely includes "TintGradients/"
+                                            // If we join "assets" + texture_path_str, it should be fine ("assets/TintGradients/...")
+
+                                            // Ensure we don't end up with "assets/TintGradients/TintGradients/..." if we were using a different base
+                                            // Here we use "assets" as base, so "assets/TintGradients/..." is correct.
+                                            // But let's be safe and use "assets/Common" if it doesn't start with it?
+                                            // Actually, `from_file` expects relative to CWD usually? or absolute?
+                                            // The previous code used `Path::new("assets").join(texture_path_str)`.
+                                            // Let's verify if `texture_path_str` starts with `TintGradients`.
+
+                                            let gradient_path = if texture_path_str
+                                                .starts_with("TintGradients")
+                                            {
+                                                Path::new("assets/Common").join(texture_path_str)
+                                            } else {
+                                                Path::new("assets/Common/TintGradients")
+                                                    .join(texture_path_str)
+                                            };
+
+                                            texture::TintGradient::from_file(&gradient_path)
+                                                .ok()
+                                                .map(Arc::new)
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    // Fallback to old behavior
+                                    let gradient_path = Path::new("assets/Common/TintGradients")
+                                        .join(other_gradient)
+                                        .join(format!("{}.png", color));
+                                    texture::TintGradient::from_file(&gradient_path)
+                                        .ok()
+                                        .map(Arc::new)
+                                }
                             } else {
                                 // Fallback: try "Black" or similar if needed, or just None
                                 None
@@ -503,21 +558,39 @@ fn resolve_model_and_texture(
 pub fn attach_face_accessory(
     id_full: &str,
     registry: &HashMap<String, cosmetics::CosmeticDefinition>,
+    gradient_sets: &HashMap<String, cosmetics::GradientSet>,
     scene: &scene::SceneGraph,
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
 ) {
-    attach_cosmetic(id_full, registry, scene, faces, shapes, tint_config);
+    attach_cosmetic(
+        id_full,
+        registry,
+        gradient_sets,
+        scene,
+        faces,
+        shapes,
+        tint_config,
+    );
 }
 
 pub fn attach_cape(
     id_full: &str,
     registry: &HashMap<String, cosmetics::CosmeticDefinition>,
+    gradient_sets: &HashMap<String, cosmetics::GradientSet>,
     scene: &scene::SceneGraph,
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
 ) {
-    attach_cosmetic(id_full, registry, scene, faces, shapes, tint_config);
+    attach_cosmetic(
+        id_full,
+        registry,
+        gradient_sets,
+        scene,
+        faces,
+        shapes,
+        tint_config,
+    );
 }

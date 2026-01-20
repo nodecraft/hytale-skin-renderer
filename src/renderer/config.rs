@@ -16,6 +16,8 @@ pub struct TintConfig {
     pub cape: Option<TintGradient>,
     /// Tint for gloves
     pub gloves: Option<TintGradient>,
+    /// Tint for head accessories
+    pub head_accessories: Option<TintGradient>,
 }
 
 impl Default for TintConfig {
@@ -27,6 +29,7 @@ impl Default for TintConfig {
             underwear: None,
             cape: None,
             gloves: None,
+            head_accessories: None,
         }
     }
 }
@@ -41,6 +44,7 @@ impl TintConfig {
             underwear: None,
             cape: None,
             gloves: None,
+            head_accessories: None,
         }
     }
 
@@ -96,6 +100,7 @@ impl TintConfig {
         apply_optional_tint(&resolved.underwear_color, &mut self.underwear);
         apply_optional_tint(&resolved.cape_color, &mut self.cape);
         apply_optional_tint(&resolved.gloves_color, &mut self.gloves);
+        apply_optional_tint(&resolved.head_accessory_color, &mut self.head_accessories);
     }
 }
 

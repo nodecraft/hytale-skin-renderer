@@ -1,6 +1,7 @@
 use hytale_skin_renderer::*;
 use std::path::Path;
 use std::sync::Arc;
+use std::thread;
 
 fn main() -> Result<()> {
     // Paths
@@ -35,14 +36,50 @@ fn main() -> Result<()> {
     let renderer = renderer.with_skin_config(&skin_config_path, &tint_gradients_path)?;
 
     log_info!("Rendering scene...");
-    let camera = camera::Camera::front_right_view();
-    let image = renderer.render(&camera, 1024, 1024, &player_texture_path)?;
-    let camera2 = camera::Camera::back_right_view();
-    let image2 = renderer.render(&camera2, 1024, 1024, &player_texture_path)?;
-    let camera3 = camera::Camera::front_left_view();
-    let image3 = renderer.render(&camera3, 1024, 1024, &player_texture_path)?;
-    let camera4 = camera::Camera::back_left_view();
-    let image4 = renderer.render(&camera4, 1024, 1024, &player_texture_path)?;
+    // TODO: Optimize texture loading - load texture once before parallel section and pass to all threads
+    // This would require modifying BodyRenderer::render() to accept a pre-loaded Texture
+    let (image, image2, image3, image4) = thread::scope(|s| -> Result<_> {
+        let t1 = s.spawn(|| {
+            renderer.render(
+                &camera::Camera::front_right_view(),
+                1024,
+                1024,
+                &player_texture_path,
+            )
+        });
+        let t2 = s.spawn(|| {
+            renderer.render(
+                &camera::Camera::back_right_view(),
+                1024,
+                1024,
+                &player_texture_path,
+            )
+        });
+        let t3 = s.spawn(|| {
+            renderer.render(
+                &camera::Camera::front_left_view(),
+                1024,
+                1024,
+                &player_texture_path,
+            )
+        });
+        let t4 = s.spawn(|| {
+            renderer.render(
+                &camera::Camera::back_left_view(),
+                1024,
+                1024,
+                &player_texture_path,
+            )
+        });
+
+        // Fail-fast: first error propagates immediately
+        Ok((
+            t1.join().unwrap()?,
+            t2.join().unwrap()?,
+            t3.join().unwrap()?,
+            t4.join().unwrap()?,
+        ))
+    })?;
 
     log_info!("Saving output to {:?}", output_path);
     output::export_png(&image, Path::new(&output_path.replace("{}", "front_right")))?;

@@ -37,6 +37,20 @@ pub struct CosmeticVariant {
     pub textures: Option<HashMap<String, TextureVariant>>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct GradientDefinition {
+    pub base_color: Option<Vec<String>>,
+    pub texture: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct GradientSet {
+    pub id: Option<String>,
+    pub gradients: HashMap<String, GradientDefinition>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CosmeticRegistry {
     pub faces: HashMap<String, CosmeticDefinition>,
@@ -51,6 +65,8 @@ pub struct CosmeticRegistry {
     pub capes: HashMap<String, CosmeticDefinition>,
     pub ear_accessories: HashMap<String, CosmeticDefinition>,
     pub gloves: HashMap<String, CosmeticDefinition>,
+    pub head_accessories: HashMap<String, CosmeticDefinition>,
+    pub gradient_sets: HashMap<String, GradientSet>,
 }
 
 pub fn is_valid_cosmetic_id(id: &str) -> bool {
@@ -76,6 +92,24 @@ impl CosmeticRegistry {
             map
         };
 
+        let load_gradient_sets = |path: &str| -> HashMap<String, GradientSet> {
+            let mut map = HashMap::new();
+            let full_path = assets_path.join(path);
+            if let Ok(file) = File::open(&full_path) {
+                let reader = BufReader::new(file);
+                if let Ok(sets) = serde_json::from_reader::<_, Vec<GradientSet>>(reader) {
+                    for set in sets {
+                        if let Some(id) = &set.id {
+                            map.insert(id.clone(), set);
+                        }
+                    }
+                } else {
+                    eprintln!("Failed to parse gradient sets from {}", path);
+                }
+            }
+            map
+        };
+
         Ok(Self {
             faces: load_file("Cosmetics/CharacterCreator/Faces.json"),
             eyes: load_file("Cosmetics/CharacterCreator/Eyes.json"),
@@ -89,6 +123,8 @@ impl CosmeticRegistry {
             capes: load_file("Cosmetics/CharacterCreator/Capes.json"),
             ear_accessories: load_file("Cosmetics/CharacterCreator/EarAccessory.json"),
             gloves: load_file("Cosmetics/CharacterCreator/Gloves.json"),
+            head_accessories: load_file("Cosmetics/CharacterCreator/HeadAccessories.json"),
+            gradient_sets: load_gradient_sets("Cosmetics/CharacterCreator/GradientSets.json"),
         })
     }
 

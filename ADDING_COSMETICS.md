@@ -85,7 +85,8 @@ Add a field for your new category to the `CosmeticRegistry` struct.
 pub struct CosmeticRegistry {
     // ... existing fields
     pub face_accessories: HashMap<String, CosmeticDefinition>,
-    pub capes: HashMap<String, CosmeticDefinition>, // <--- Add this
+    pub capes: HashMap<String, CosmeticDefinition>,
+    pub gloves: HashMap<String, CosmeticDefinition>, // <--- Add this
 }
 ```
 
@@ -97,18 +98,96 @@ Update `CosmeticRegistry::load_from_assets` to load your new JSON file.
 Ok(Self {
     // ... existing fields
     face_accessories: load_file("Cosmetics/CharacterCreator/FaceAccessory.json"),
-    capes: load_file("Cosmetics/CharacterCreator/Capes.json"), // <--- Add this
+    capes: load_file("Cosmetics/CharacterCreator/Capes.json"),
+    gloves: load_file("Cosmetics/CharacterCreator/Gloves.json"), // <--- Add this
 })
 ```
 
-**3. Update `src/skin.rs` (Optional)**
+**3. Update `src/skin.rs`**
 
 If `skin.json` doesn't already have a field for this category, update `SkinData` struct in `src/skin.rs`.
 
 ```rust
 pub struct SkinData {
     // ... existing fields
-    pub cape: Option<String>, // <--- Ensure this exists
+    pub gloves: Option<String>, // <--- Ensure this exists
+}
+```
+
+**4. Update `src/skin.rs` (ResolvedTints)**
+
+Add a field for the color gradient path in the `ResolvedTints` struct.
+
+```rust
+pub struct ResolvedTints {
+    // ... existing fields
+    pub cape_color: Option<PathBuf>,
+    pub gloves_color: Option<PathBuf>, // <--- Add this
+}
+```
+
+**5. Update `src/skin.rs` (Resolve Gradient Set)**
+
+In `ResolvedTints::from_skin_config`, add logic to resolve the gradient set for your new category.
+
+```rust
+// Gloves: "FlowerBracer.Gold_Red"
+let gloves_color = resolve_gradient_set(skin_data.gloves.as_ref(), &registry.gloves, None);
+
+ResolvedTints {
+    // ... existing fields
+    cape_color,
+    gloves_color, // <--- Add this
+}
+```
+
+**6. Update `src/renderer/config.rs`**
+
+Add a field for the tint gradient in the `TintConfig` struct.
+
+```rust
+pub struct TintConfig {
+    // ... existing fields
+    pub cape: Option<TintGradient>,
+    pub gloves: Option<TintGradient>, // <--- Add this
+}
+```
+
+**7. Update `src/renderer/config.rs` (Default and Methods)**
+
+Update the `Default` implementation and `with_skin` method to include your new field.
+
+```rust
+impl Default for TintConfig {
+    fn default() -> Self {
+        TintConfig {
+            // ... existing fields
+            cape: None,
+            gloves: None, // <--- Add this
+        }
+    }
+}
+
+impl TintConfig {
+    pub fn with_skin(skin: TintGradient) -> Self {
+        TintConfig {
+            // ... existing fields
+            cape: None,
+            gloves: None, // <--- Add this
+        }
+    }
+}
+```
+
+**8. Update `src/renderer/config.rs` (Apply Tints)**
+
+In `TintConfig::apply_tints`, add logic to apply the tint for your new category.
+
+```rust
+pub fn apply_tints(&mut self, resolved: &ResolvedTints) {
+    // ... existing apply_optional_tint calls
+    apply_optional_tint(&resolved.cape_color, &mut self.cape);
+    apply_optional_tint(&resolved.gloves_color, &mut self.gloves); // <--- Add this
 }
 ```
 
@@ -116,37 +195,46 @@ pub struct SkinData {
 
 **Update `src/render_pipeline.rs`**
 
-In `BodyRenderer::attach_from_skin_config`, add a block to handle the new category. You'll likely use `cosmetic_attachment::load_and_attach_cosmetic`.
+In `BodyRenderer::attach_from_skin_config`, add a block to handle the new category. Use `cosmetic_attachment::attach_cosmetic` which handles ID parsing (splitting by '.') and variant/color resolution automatically.
 
 ```rust
-// Capes
-if let Some(ref id) = config.skin.cape {
-    // Simple attachment (if it just splits by '.')
-    // Capes often follow "Id.Color" or "Id.Color.Variant" pattern.
-    // Adjust splitting logic as needed.
-    let type_id = id.split('.').next().unwrap();
-    
-    cosmetic_attachment::load_and_attach_cosmetic(
-        type_id,
-        &self.registry.capes, // Use your new registry map
+// Gloves
+if let Some(ref id_full) = config.skin.gloves {
+    cosmetic_attachment::attach_cosmetic(
+        id_full, // Full ID like "FlowerBracer.Gold_Red"
+        &self.registry.gloves, // Use your new registry map
         &self.scene,
         &mut self.faces,
         &mut self.shapes,
         &self.tint_config,
     );
 }
-
-// Special case: Dynamic GradientSet support
-// The BodyRenderer automatically resolves the correct GradientSet via ResolvedTints::from_skin_config
-// which now queries the CosmeticRegistry.
-// Ensure your cosmetic category is added to the resolve_gradient_set logic in `src/skin.rs`
-// if it needs custom gradient support!
 ```
 
-> [!TIP]
-> If your cosmetic requires special logic (like Face Accessories having direct textures), you might need to write a custom attachment function in `src/cosmetic_attachment.rs` and call that instead.
+> [!NOTE]
+> The `attach_cosmetic` function automatically:
+> - Parses the full ID (e.g., "FlowerBracer.Gold_Red") by splitting on '.'
+> - Resolves variants and colors from the modifiers
+> - Handles gradient set resolution via the `TintConfig`
+> - Supports both tintable cosmetics (with GradientSet) and direct texture variants
 
-### Step 4: Verify
+> [!TIP]
+> If your cosmetic requires special logic (like Face Accessories having direct textures), you might need to write a custom attachment function in `src/cosmetic_attachment.rs` and call that instead. However, `attach_cosmetic` should handle most common cases including variants and color selection.
+
+### Step 4: Update skin.json (Optional)
+
+If `skin.json` doesn't already have a field for your new category, you can add it. However, the renderer will work fine if the field is missing (it will just be `None`).
+
+```json
+{
+  "skin": {
+    // ... existing fields
+    "gloves": "FlowerBracer.Gold_Red"
+  }
+}
+```
+
+### Step 5: Verify
 
 1.  Rebuild the project: `cargo build`.
 2.  Add a test item to your new JSON registry.

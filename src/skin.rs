@@ -90,6 +90,8 @@ pub struct ResolvedTints {
     pub cape_color: Option<PathBuf>,
     /// Gloves color gradient path
     pub gloves_color: Option<PathBuf>,
+    /// Head accessory color gradient path
+    pub head_accessory_color: Option<PathBuf>,
 }
 
 impl ResolvedTints {
@@ -123,7 +125,7 @@ impl ResolvedTints {
 
             let def = registry_map.get(id)?;
 
-            let gradient_set = def.gradient_set.as_deref().or(default_set)?;
+            let gradient_set_id = def.gradient_set.as_deref().or(default_set)?;
 
             // If the cosmetic defines direct textures (like Face Accessory), we might not need a gradient set if it's not tintable
             // But if it IS tintable, it will have a gradient set.
@@ -132,9 +134,31 @@ impl ResolvedTints {
             // "BrownDark" -> "Brown_Dark"
             let color_file = camel_to_snake_case(color_part);
 
+            // CHANGED: Check if the gradient set exists in the registry (handling "Fantasy_Cotton_Dark" -> "Dark_Fantasy_Cotton")
+            // CHANGED: Check if the gradient set exists in the registry (handling "Fantasy_Cotton_Dark" -> "Dark_Fantasy_Cotton")
+            if let Some(set) = registry.gradient_sets.get(gradient_set_id) {
+                if let Some(grad_def) = set.gradients.get(color_part) {
+                    if let Some(texture_path) = &grad_def.texture {
+                        // Fix for path doubling: base_path is likely "assets/Common/TintGradients"
+                        // texture_path is likely "TintGradients/Folder/File.png"
+                        // We need to avoid "assets/Common/TintGradients/TintGradients/..."
+
+                        if base_path.ends_with("TintGradients")
+                            && texture_path.starts_with("TintGradients")
+                        {
+                            if let Some(parent) = base_path.parent() {
+                                return Some(parent.join(texture_path));
+                            }
+                        }
+                        return Some(base_path.join(texture_path));
+                    }
+                }
+            }
+
+            // Fallback to old behavior: assume gradient set ID is the folder name
             Some(
                 base_path
-                    .join(gradient_set)
+                    .join(gradient_set_id)
                     .join(format!("{}.png", color_file)),
             )
         };
@@ -179,6 +203,13 @@ impl ResolvedTints {
         // Gloves: "FlowerBracer.Gold_Red"
         let gloves_color = resolve_gradient_set(skin_data.gloves.as_ref(), &registry.gloves, None);
 
+        // Head Accessory: "HeadphonesDadCap.Black"
+        let head_accessory_color = resolve_gradient_set(
+            skin_data.head_accessory.as_ref(),
+            &registry.head_accessories,
+            None,
+        );
+
         ResolvedTints {
             base_path: base_path.to_path_buf(),
             skin_tone,
@@ -188,6 +219,7 @@ impl ResolvedTints {
             face_accessory_color,
             cape_color,
             gloves_color,
+            head_accessory_color,
         }
     }
 }
@@ -224,6 +256,8 @@ mod tests {
             capes: HashMap::new(),
             ear_accessories: HashMap::new(),
             gloves: HashMap::new(),
+            head_accessories: HashMap::new(),
+            gradient_sets: HashMap::new(),
         };
 
         // Mock Haircut
@@ -291,6 +325,62 @@ mod tests {
         );
 
         registry
+    }
+
+    #[test]
+    fn test_resolve_tints_gradient_set_lookup() {
+        let json = r#"{
+            "skin": {
+                "bodyCharacteristic": "Default.10",
+                "cape": "Cape_Bannerlord.Red"
+            }
+        }"#;
+
+        let config = SkinConfig::from_str(json).unwrap();
+        let mut registry = mock_registry();
+
+        // Add Cape_Bannerlord to registry
+        registry.capes.insert(
+            "Cape_Bannerlord".to_string(),
+            CosmeticDefinition {
+                id: "Cape_Bannerlord".to_string(),
+                gradient_set: Some("Fantasy_Cotton_Dark".to_string()),
+                hair_type: None,
+                requires_generic_haircut: None,
+                name: None,
+                model: None,
+                greyscale_texture: None,
+                variants: None,
+                textures: None,
+            },
+        );
+
+        // Add Gradient Set to registry
+        let mut gradients = HashMap::new();
+        gradients.insert(
+            "Red".to_string(),
+            crate::cosmetics::GradientDefinition {
+                base_color: None,
+                texture: Some("TintGradients/Dark_Fantasy_Cotton/Red.png".to_string()),
+            },
+        );
+
+        registry.gradient_sets.insert(
+            "Fantasy_Cotton_Dark".to_string(),
+            crate::cosmetics::GradientSet {
+                id: Some("Fantasy_Cotton_Dark".to_string()),
+                gradients,
+            },
+        );
+
+        let tints = ResolvedTints::from_skin_config(&config, Path::new("assets"), &registry);
+
+        // Should resolve to the path specified in the gradient set, NOT "Fantasy_Cotton_Dark/Red.png"
+        assert!(tints
+            .cape_color
+            .as_ref()
+            .unwrap()
+            .ends_with("TintGradients/Dark_Fantasy_Cotton/Red.png"));
     }
 
     #[test]

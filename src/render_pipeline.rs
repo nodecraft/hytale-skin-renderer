@@ -121,6 +121,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 id,
                 &self.registry.faces,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -131,6 +132,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 fid,
                 &self.registry.eyes,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -141,6 +143,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 fid,
                 &self.registry.eyebrows,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -151,6 +154,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 id_full,
                 &self.registry.mouths,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -163,6 +167,7 @@ impl BodyRenderer {
                 cosmetic_attachment::attach_cosmetic(
                     id_full,
                     &self.registry.facial_hair,
+                    &self.registry.gradient_sets,
                     &self.scene,
                     &mut self.faces,
                     &mut self.shapes,
@@ -174,6 +179,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 id,
                 &self.registry.ears,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -195,6 +201,7 @@ impl BodyRenderer {
                             cosmetic_attachment::load_and_attach_cosmetic(
                                 fallback_id,
                                 &self.registry.haircuts,
+                                &self.registry.gradient_sets,
                                 &self.scene,
                                 &mut self.faces,
                                 &mut self.shapes,
@@ -213,6 +220,7 @@ impl BodyRenderer {
                                 def,
                                 v_id,
                                 &self.registry.haircuts,
+                                &self.registry.gradient_sets,
                                 &self.scene,
                                 &mut self.faces,
                                 &mut self.shapes,
@@ -227,6 +235,7 @@ impl BodyRenderer {
                     cosmetic_attachment::load_and_attach_cosmetic(
                         haircut_id,
                         &self.registry.haircuts,
+                        &self.registry.gradient_sets,
                         &self.scene,
                         &mut self.faces,
                         &mut self.shapes,
@@ -242,6 +251,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 type_id,
                 &self.registry.underwear,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -254,6 +264,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_face_accessory(
                 id_full,
                 &self.registry.face_accessories,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -266,6 +277,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cape(
                 id_full,
                 &self.registry.capes,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -278,6 +290,7 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 id_full,
                 &self.registry.ear_accessories,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
@@ -290,6 +303,20 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cosmetic(
                 id_full,
                 &self.registry.gloves,
+                &self.registry.gradient_sets,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Head Accessory
+        if let Some(ref id_full) = config.skin.head_accessory {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.head_accessories,
+                &self.registry.gradient_sets,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,
