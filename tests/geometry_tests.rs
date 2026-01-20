@@ -32,7 +32,7 @@ fn test_double_sided_quad_uvs() {
     };
 
     let transform = Mat4::IDENTITY;
-    let faces = generate_geometry(&shape, transform, None);
+    let faces = generate_geometry(&shape, transform);
 
     // Should have 2 faces (front and back)
     assert_eq!(faces.len(), 2);

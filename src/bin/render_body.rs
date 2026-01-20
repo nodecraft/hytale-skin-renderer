@@ -13,7 +13,7 @@ fn main() -> Result<()> {
     let tint_gradients_path = common_dir.join("TintGradients");
     let fallbacks_path = assets_dir.join("Cosmetics/CharacterCreator/HaircutFallbacks.json");
     let player_texture_path = common_dir.join("Characters/Player_Textures/Player_Greyscale.png");
-    let output_path = Path::new("pelvis_legs_render.png");
+    let output_path = "all_views_render-{}.png";
 
     println!("Loading cosmetic registry...");
     let registry = Arc::new(cosmetics::CosmeticRegistry::load_from_assets(assets_dir)?);
@@ -37,9 +37,18 @@ fn main() -> Result<()> {
     println!("Rendering scene...");
     let camera = camera::Camera::front_right_view();
     let image = renderer.render(&camera, 1024, 1024, &player_texture_path)?;
+    let camera2 = camera::Camera::back_right_view();
+    let image2 = renderer.render(&camera2, 1024, 1024, &player_texture_path)?;
+    let camera3 = camera::Camera::front_left_view();
+    let image3 = renderer.render(&camera3, 1024, 1024, &player_texture_path)?;
+    let camera4 = camera::Camera::back_left_view();
+    let image4 = renderer.render(&camera4, 1024, 1024, &player_texture_path)?;
 
     println!("Saving output to {:?}", output_path);
-    output::export_png(&image, output_path)?;
+    output::export_png(&image, Path::new(&output_path.replace("{}", "front_right")))?;
+    output::export_png(&image2, Path::new(&output_path.replace("{}", "back_right")))?;
+    output::export_png(&image3, Path::new(&output_path.replace("{}", "front_left")))?;
+    output::export_png(&image4, Path::new(&output_path.replace("{}", "back_left")))?;
 
     println!("Done!");
     Ok(())

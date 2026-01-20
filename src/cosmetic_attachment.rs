@@ -98,44 +98,16 @@ pub fn load_and_attach_cosmetic(
     if let Some(def) = registry.get(cosmetic_id) {
         let model_path_str = match &def.model {
             Some(m) => m,
-            None => {
-                println!(
-                    "  Cosmetic {} has no base model, skipping base attachment",
-                    cosmetic_id
-                );
-                return;
-            }
+            None => return,
         };
         let texture_path_str = match &def.greyscale_texture {
             Some(t) => t,
-            None => {
-                // If there's no greyscale texture, but there are direct textures (e.g. face accessory), we might handle it differently.
-                // But this function generally assumes standard cosmetics.
-                // For face accessories that are special, we might need to look at how render_body handled it.
-                // render_body had special handling for face_accessory using 'textures' map.
-                // This function mimics the standard load_and_attach_cosmetic.
-
-                // If it's a face accessory with direct textures, render_body handled it inline in main.
-                // We should probably generalize this function to handle that or have a separate one.
-                // For now, let's assume this handles standard cases and we'll see if we need to extend it.
-                // Actually, looking at render_body, FaceAccessory logic was INLINED in main, not calling `load_and_attach_cosmetic`.
-                // I should port that logic too so we can reuse code.
-                println!(
-                    "  Cosmetic {} has no base texture, skipping base attachment",
-                    cosmetic_id
-                );
-                return;
-            }
+            None => return,
         };
 
-        println!(
-            "Loading cosmetic: {} (model: {})",
-            cosmetic_id, model_path_str
-        );
         let model_path = Path::new("assets/Common").join(model_path_str);
 
         if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
-            println!("  Found model file, attaching to scene...");
             let texture_path = Path::new("assets/Common").join(texture_path_str);
             let texture = texture::Texture::from_file(&texture_path)
                 .ok()
@@ -150,11 +122,6 @@ pub fn load_and_attach_cosmetic(
 
             for root_node in &model.nodes {
                 if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
-                    println!(
-                        "    Attaching node {} to anchor {}",
-                        root_node.name, anchor_node.name
-                    );
-
                     let anchor_offset = if let Some(ref s) = anchor_node.shape {
                         glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
                     } else {
@@ -181,7 +148,7 @@ pub fn load_and_attach_cosmetic(
             eprintln!("  Failed to load model: {:?}", model_path);
         }
     } else {
-        println!("Cosmetic ID {} not found in registry", cosmetic_id);
+        eprintln!("Cosmetic ID {} not found in registry", cosmetic_id);
     }
 }
 
@@ -196,7 +163,6 @@ pub fn attach_variant(
 ) {
     if let Some(variants) = &def.variants {
         if let Some(variant) = variants.get(variant_id) {
-            println!("Applying variant: {} to cosmetic: {}", variant_id, def.id);
             let mut variant_def = def.clone();
             variant_def.model = variant.model.clone();
             variant_def.greyscale_texture = variant.greyscale_texture.clone();
@@ -331,7 +297,7 @@ fn process_children(
     }
 }
 
-pub fn attach_face_accessory(
+pub fn attach_cosmetic(
     id_full: &str,
     registry: &HashMap<String, cosmetics::CosmeticDefinition>,
     scene: &scene::SceneGraph,
@@ -341,99 +307,208 @@ pub fn attach_face_accessory(
 ) {
     let parts: Vec<&str> = id_full.split('.').collect();
     let cosmetic_id = parts[0];
-    let color_variant = parts.get(1).copied();
 
-    if cosmetics::is_valid_cosmetic_id(cosmetic_id) {
-        println!(
-            "Attaching face accessory: {} (color: {:?})",
-            cosmetic_id, color_variant
-        );
+    // Heuristic for variant vs color:
+    // We check against the registry definition to see what matches.
+    // Common patterns:
+    // - ID.Color (FaceAccessory)
+    // - ID.Color.Variant (Cape)
+    // - ID.Variant (EarAccessory sometimes?)
+    // We will collect "modifiers" from the parts.
+    let modifiers = parts.iter().skip(1).copied().collect::<Vec<&str>>();
 
-        if let Some(def) = registry.get(cosmetic_id) {
-            if let Some(model_path_str) = &def.model {
-                let model_path = Path::new("assets/Common").join(model_path_str);
-                if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
-                    println!("  Loaded face accessory model: {:?}", model_path);
+    if let Some(def) = registry.get(cosmetic_id) {
+        // 1. Resolve Variant
+        // Find if any modifier matches a variant key.
+        let variant_id = def.variants.as_ref().and_then(|variants| {
+            modifiers
+                .iter()
+                .find(|&&m| variants.contains_key(m))
+                .copied()
+        });
 
-                    // Determine texture: use direct textures map if available, else greyscale
-                    let (texture, tint) = if let Some(ref textures_map) = def.textures {
-                        // Direct texture mode (e.g., EyePatch)
-                        let color_key = color_variant.unwrap_or("Black");
-                        if let Some(variant) = textures_map.get(color_key) {
-                            let tex_path = Path::new("assets/Common").join(&variant.texture);
-                            let tex = texture::Texture::from_file(&tex_path).ok().map(Arc::new);
-                            (tex, None) // No tinting for direct textures
-                        } else {
-                            // Fallback to first available texture
-                            if let Some((_, first_variant)) = textures_map.iter().next() {
-                                let tex_path =
-                                    Path::new("assets/Common").join(&first_variant.texture);
-                                let tex = texture::Texture::from_file(&tex_path).ok().map(Arc::new);
-                                (tex, None)
-                            } else {
-                                (None, None)
-                            }
+        // 2. Resolve Color
+        // Find if any modifier looks like a color.
+        // We can't strictly know without a color list, but usually if it's not the variant, it's the color.
+        // Or we check against texture keys if they exist.
+        // For Capes: ID.Color.Variant -> Color is modifiers[0] if variant is modifiers[1].
+        let color_id = modifiers.iter().find(|&&m| Some(m) != variant_id).copied();
+
+        // 3. Determine Model and Texture based on selection
+        let (model_path_opt, texture_path_opt, texture_base_colors) =
+            resolve_model_and_texture(def, variant_id, color_id);
+
+        if let Some(model_path_str) = model_path_opt {
+            let model_path = Path::new("assets/Common").join(model_path_str);
+            if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
+                // 4. Load Texture
+                let texture = if let Some(tex_path_str) = texture_path_opt {
+                    let tex_path = Path::new("assets/Common").join(tex_path_str);
+                    texture::Texture::from_file(&tex_path).ok().map(Arc::new)
+                } else {
+                    None
+                };
+
+                // 5. Resolve Tint
+                // If we have direct base colors (from TextureDefinition), we might not use TintGradient,
+                // OR we might use them as a specific override.
+                // However, existing logic for FaceAccessories implies "Texture + No Tint" OR "Greyscale + Tint".
+                // Let's stick to: if we resolved a specific colored texture, use it without gradient tinting (unless needed?).
+                // But wait, SilverHoopsBead has "BaseColor" in the texture definition. This might be for UI or additional tinting?
+                // For now, if we found a direct texture (not greyscale), we assume it's pre-colored.
+
+                // If we fell back to greyscale texture, we need a gradient.
+                // If we fell back to greyscale texture, we need a gradient.
+                let tint = if let Some(colors) = texture_base_colors {
+                    // Direct texture was found with specific base colors.
+                    // Use them to create a dynamic tint gradient.
+                    if !colors.is_empty() {
+                        Some(Arc::new(texture::TintGradient::from_hex_colors(&colors)))
+                    } else {
+                        None
+                    }
+                } else {
+                    // Check Gradient Set
+                    match def.gradient_set.as_deref() {
+                        Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
+                        Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
+                        Some("Eyes_Gradient") => {
+                            tint_config.eyes.as_ref().map(|t| Arc::new(t.clone()))
                         }
-                    } else if let Some(ref gs_tex) = def.greyscale_texture {
-                        // Greyscale + gradient mode (e.g., Glasses)
-                        let tex_path = Path::new("assets/Common").join(gs_tex);
-                        let tex = texture::Texture::from_file(&tex_path).ok().map(Arc::new);
-
-                        // Resolve tint from gradient set
-                        let tint = match def.gradient_set.as_deref() {
-                            Some("Colored_Cotton") | Some("Faded_Leather") => {
-                                // Load color-specific gradient
-                                let color = color_variant.unwrap_or("Black");
+                        Some(other_gradient) => {
+                            // Try to load dynamic gradient if color is known
+                            if let Some(color) = color_id {
                                 let gradient_path = Path::new("assets/Common/TintGradients")
-                                    .join(def.gradient_set.as_ref().unwrap())
+                                    .join(other_gradient)
                                     .join(format!("{}.png", color));
                                 texture::TintGradient::from_file(&gradient_path)
                                     .ok()
                                     .map(Arc::new)
-                            }
-                            _ => None,
-                        };
-
-                        (tex, tint)
-                    } else {
-                        println!("  Face accessory {} has no texture, skipping", cosmetic_id);
-                        (None, None)
-                    };
-
-                    // Attach to scene - reuse logic from load_and_attach_cosmetic
-                    for root_node in &model.nodes {
-                        if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name)
-                        {
-                            println!("    Attaching face accessory to {}", anchor_node.name);
-
-                            let anchor_offset = if let Some(ref s) = anchor_node.shape {
-                                glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
                             } else {
-                                glam::Vec3::ZERO
-                            };
-                            let initial_parent_transform =
-                                anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
-
-                            process_children(
-                                &root_node.children,
-                                initial_parent_transform,
-                                faces,
-                                shapes,
-                                &texture,
-                                &tint,
-                                tint_config,
-                                false, // check_tint_config (false for face accessories, as they use direct tint)
-                                false, // is_face
-                                scene,
-                            );
+                                // Fallback: try "Black" or similar if needed, or just None
+                                None
+                            }
                         }
+                        None => None,
                     }
-                } else {
-                    eprintln!("  Failed to load face accessory model: {:?}", model_path);
+                };
+
+                // 6. Attach
+                for root_node in &model.nodes {
+                    if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
+                        let anchor_offset = if let Some(ref s) = anchor_node.shape {
+                            glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                        } else {
+                            glam::Vec3::ZERO
+                        };
+                        let initial_parent_transform =
+                            anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
+
+                        process_children(
+                            &root_node.children,
+                            initial_parent_transform,
+                            faces,
+                            shapes,
+                            &texture,
+                            &tint,
+                            tint_config,
+                            false, // check_tint_config (false for attachments)
+                            false, // is_face (attachments are not face parts usually)
+                            scene,
+                        );
+                    }
                 }
+            } else {
+                eprintln!("  Failed to load cosmetic model: {:?}", model_path);
             }
         }
     }
+}
+
+fn resolve_model_and_texture(
+    def: &cosmetics::CosmeticDefinition,
+    variant_id: Option<&str>,
+    color_id: Option<&str>,
+) -> (Option<String>, Option<String>, Option<Vec<String>>) {
+    // 1. Determine active variant definition (or base)
+    let (model, textures, greyscale) = if let Some(vid) = variant_id {
+        if let Some(variants) = &def.variants {
+            if let Some(v) = variants.get(vid) {
+                // Variant-specific overrides
+                // If variant model is None, fallback to def model (common?) - No, usually variant has model.
+                // But structure allows partial overrides?
+                // CosmeticVariant struct: model: Option, greyscale: Option, textures: Option
+
+                let m = v.model.clone().or(def.model.clone());
+                let t_map = v.textures.clone().or(def.textures.clone());
+                let g_tex = v
+                    .greyscale_texture
+                    .clone()
+                    .or(def.greyscale_texture.clone());
+                (m, t_map, g_tex)
+            } else {
+                (
+                    def.model.clone(),
+                    def.textures.clone(),
+                    def.greyscale_texture.clone(),
+                )
+            }
+        } else {
+            (
+                def.model.clone(),
+                def.textures.clone(),
+                def.greyscale_texture.clone(),
+            )
+        }
+    } else {
+        (
+            def.model.clone(),
+            def.textures.clone(),
+            def.greyscale_texture.clone(),
+        )
+    };
+
+    // 2. Determine Texture
+    // Priority: Specific Texture for Color > Greyscale Texture
+    let (final_texture, base_colors) = if let Some(c_id) = color_id {
+        if let Some(map) = &textures {
+            if let Some(tex_var) = map.get(c_id) {
+                (Some(tex_var.texture.clone()), tex_var.base_color.clone())
+            } else {
+                // Color not in direct texture map, maybe it's for the gradient?
+                (greyscale, None)
+            }
+        } else {
+            (greyscale, None)
+        }
+    } else {
+        // No color specified.
+        // If we have a Textures map, we might Default to first?
+        if let Some(map) = &textures {
+            // Try "Black" or first
+            if let Some(tex_var) = map.get("Black").or_else(|| map.values().next()) {
+                (Some(tex_var.texture.clone()), tex_var.base_color.clone())
+            } else {
+                (greyscale, None)
+            }
+        } else {
+            (greyscale, None)
+        }
+    };
+
+    (model, final_texture, base_colors)
+}
+
+// Deprecated/Wrapper functions for backward compatibility or ease of use
+pub fn attach_face_accessory(
+    id_full: &str,
+    registry: &HashMap<String, cosmetics::CosmeticDefinition>,
+    scene: &scene::SceneGraph,
+    faces: &mut Vec<TintedFace>,
+    shapes: &mut Vec<models::Shape>,
+    tint_config: &renderer::TintConfig,
+) {
+    attach_cosmetic(id_full, registry, scene, faces, shapes, tint_config);
 }
 
 pub fn attach_cape(
@@ -444,81 +519,5 @@ pub fn attach_cape(
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
 ) {
-    let parts: Vec<&str> = id_full.split('.').collect();
-    let cosmetic_id = parts[0];
-    let _color = parts.get(1); // Not really used for attachment logic, but used for tint resolution upstream
-    let variant_id = parts.get(2).copied();
-
-    if cosmetics::is_valid_cosmetic_id(cosmetic_id) {
-        if let Some(def) = registry.get(cosmetic_id) {
-            // Determine which model/texture to use (base or variant)
-            let (model_path_str, texture_path_str) = if let Some(v_id) = variant_id {
-                if let Some(variants) = &def.variants {
-                    if let Some(variant) = variants.get(v_id) {
-                        (variant.model.clone(), variant.greyscale_texture.clone())
-                    } else {
-                        (def.model.clone(), def.greyscale_texture.clone())
-                    }
-                } else {
-                    (def.model.clone(), def.greyscale_texture.clone())
-                }
-            } else {
-                (def.model.clone(), def.greyscale_texture.clone())
-            };
-
-            if let Some(m_path) = model_path_str {
-                let model_path = Path::new("assets/Common").join(m_path);
-                if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
-                    let texture = if let Some(t_path) = texture_path_str {
-                        let tex_path = Path::new("assets/Common").join(t_path);
-                        texture::Texture::from_file(&tex_path).ok().map(Arc::new)
-                    } else {
-                        None
-                    };
-
-                    // Determine tint
-                    let tint = match def.gradient_set.as_deref() {
-                        Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
-                        _ => tint_config.cape.as_ref().map(|t| Arc::new(t.clone())),
-                    };
-
-                    // Attach to scene
-                    for root_node in &model.nodes {
-                        // Capes usually attach to "Body" (UpperBody? Chest?) or have their own logic.
-                        // Standard cosmetics attach by matching root node name to scene node name.
-                        if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name)
-                        {
-                            let anchor_offset = if let Some(ref s) = anchor_node.shape {
-                                glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
-                            } else {
-                                glam::Vec3::ZERO
-                            };
-                            let initial_parent_transform =
-                                anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
-
-                            process_children(
-                                &root_node.children,
-                                initial_parent_transform,
-                                faces,
-                                shapes,
-                                &texture,
-                                &tint,
-                                tint_config,
-                                false, // check_tint_config = false for capes to avoid skin tinting
-                                false, // is_face
-                                scene,
-                            );
-                        } else {
-                            eprintln!(
-                                "    Warning: Anchor node {} not found for cape",
-                                root_node.name
-                            );
-                        }
-                    }
-                } else {
-                    eprintln!("  Failed to load cape model: {:?}", model_path);
-                }
-            }
-        }
-    }
+    attach_cosmetic(id_full, registry, scene, faces, shapes, tint_config);
 }

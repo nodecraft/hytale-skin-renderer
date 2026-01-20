@@ -118,7 +118,7 @@ impl BodyRenderer {
         }
 
         if let Some(ref id) = config.skin.face {
-            cosmetic_attachment::load_and_attach_cosmetic(
+            cosmetic_attachment::attach_cosmetic(
                 id,
                 &self.registry.faces,
                 &self.scene,
@@ -128,8 +128,8 @@ impl BodyRenderer {
             );
         }
         if let Some(ref fid) = config.skin.eyes {
-            cosmetic_attachment::load_and_attach_cosmetic(
-                fid.split('.').next().unwrap(),
+            cosmetic_attachment::attach_cosmetic(
+                fid,
                 &self.registry.eyes,
                 &self.scene,
                 &mut self.faces,
@@ -138,8 +138,8 @@ impl BodyRenderer {
             );
         }
         if let Some(ref fid) = config.skin.eyebrows {
-            cosmetic_attachment::load_and_attach_cosmetic(
-                fid.split('.').next().unwrap(),
+            cosmetic_attachment::attach_cosmetic(
+                fid,
                 &self.registry.eyebrows,
                 &self.scene,
                 &mut self.faces,
@@ -148,8 +148,8 @@ impl BodyRenderer {
             );
         }
         if let Some(ref id_full) = config.skin.mouth {
-            cosmetic_attachment::load_and_attach_cosmetic(
-                id_full.split('.').next().unwrap(),
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
                 &self.registry.mouths,
                 &self.scene,
                 &mut self.faces,
@@ -160,9 +160,8 @@ impl BodyRenderer {
         if let Some(ref id_full) = config.skin.facial_hair {
             let cosmetic_id = id_full.split('.').next().unwrap();
             if cosmetics::is_valid_cosmetic_id(cosmetic_id) {
-                println!("Attaching facial hair: {}", cosmetic_id);
-                cosmetic_attachment::load_and_attach_cosmetic(
-                    cosmetic_id,
+                cosmetic_attachment::attach_cosmetic(
+                    id_full,
                     &self.registry.facial_hair,
                     &self.scene,
                     &mut self.faces,
@@ -172,7 +171,7 @@ impl BodyRenderer {
             }
         }
         if let Some(ref id) = config.skin.ears {
-            cosmetic_attachment::load_and_attach_cosmetic(
+            cosmetic_attachment::attach_cosmetic(
                 id,
                 &self.registry.ears,
                 &self.scene,
@@ -193,7 +192,6 @@ impl BodyRenderer {
                 if def.requires_generic_haircut.unwrap_or(false) {
                     if let Some(hair_type) = &def.hair_type {
                         if let Some(fallback_id) = self.fallbacks.get(hair_type) {
-                            println!("Attaching generic hair fallback: {}", fallback_id);
                             cosmetic_attachment::load_and_attach_cosmetic(
                                 fallback_id,
                                 &self.registry.haircuts,
@@ -241,7 +239,7 @@ impl BodyRenderer {
         // Underwear
         if let Some(ref id) = config.skin.underwear {
             let type_id = id.split('.').next().unwrap();
-            cosmetic_attachment::load_and_attach_cosmetic(
+            cosmetic_attachment::attach_cosmetic(
                 type_id,
                 &self.registry.underwear,
                 &self.scene,
@@ -268,6 +266,18 @@ impl BodyRenderer {
             cosmetic_attachment::attach_cape(
                 id_full,
                 &self.registry.capes,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
+
+        // Ear Accessory
+        if let Some(ref id_full) = config.skin.ear_accessory {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.ear_accessories,
                 &self.scene,
                 &mut self.faces,
                 &mut self.shapes,

@@ -216,6 +216,7 @@ mod tests {
             underwear: HashMap::new(),
             face_accessories: HashMap::new(),
             capes: HashMap::new(),
+            ear_accessories: HashMap::new(),
         };
 
         // Mock Haircut

@@ -183,6 +183,67 @@ impl TintGradient {
         }
     }
 
+    /// Create a gradient from a list of base colors
+    ///
+    /// - 1 color: Solid tint
+    /// - 2+ colors: Linear interpolation between points
+    pub fn from_base_colors(colors: &[Rgba<u8>]) -> Self {
+        if colors.is_empty() {
+            return Self::identity();
+        }
+        if colors.len() == 1 {
+            return Self::solid(colors[0]);
+        }
+
+        let mut pixels = Vec::with_capacity(256);
+        let num_segments = colors.len() - 1;
+
+        for i in 0..256 {
+            let t_global = i as f32 / 255.0; // 0.0 to 1.0
+
+            // Map global t to segment
+            let segment_t = t_global * num_segments as f32;
+            let index = segment_t.floor() as usize;
+            let index = index.min(num_segments - 1);
+            let t = segment_t - index as f32;
+
+            let c1 = colors[index];
+            let c2 = colors[index + 1];
+
+            let r = (c1[0] as f32 * (1.0 - t) + c2[0] as f32 * t) as u8;
+            let g = (c1[1] as f32 * (1.0 - t) + c2[1] as f32 * t) as u8;
+            let b = (c1[2] as f32 * (1.0 - t) + c2[2] as f32 * t) as u8;
+            let a = 255;
+
+            pixels.push(Rgba([r, g, b, a]));
+        }
+
+        TintGradient {
+            pixels,
+            inverted: false,
+            brightness: 1.0,
+        }
+    }
+
+    pub fn from_hex_colors(hex_colors: &[String]) -> Self {
+        let colors: Vec<Rgba<u8>> = hex_colors
+            .iter()
+            .filter_map(|hex| {
+                let s = hex.trim_start_matches('#');
+                if s.len() == 6 {
+                    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+                    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+                    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+                    Some(Rgba([r, g, b, 255]))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        Self::from_base_colors(&colors)
+    }
+
     pub fn with_inverted(mut self, inverted: bool) -> Self {
         self.inverted = inverted;
         self
