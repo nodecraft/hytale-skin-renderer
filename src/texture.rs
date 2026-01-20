@@ -303,11 +303,12 @@ pub fn apply_tint(pixel: Rgba<u8>, gradient: &TintGradient) -> Rgba<u8> {
     let max = pixel[0].max(pixel[1]).max(pixel[2]);
     let deviation = max - min;
 
-    if deviation <= 8 {  // Greyscale threshold
+    if deviation <= 8 {
+        // Greyscale threshold
         // Tint greyscale pixels using average luminance
         let luminance = ((pixel[0] as u16 + pixel[1] as u16 + pixel[2] as u16) / 3) as u8;
         let mut tinted = gradient.lookup_u8(luminance);
-        tinted[3] = pixel[3];  // Preserve alpha
+        tinted[3] = pixel[3]; // Preserve alpha
         tinted
     } else {
         // Preserve colored pixels

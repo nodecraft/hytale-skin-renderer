@@ -48,12 +48,14 @@ pub fn clip_face_to_frustum(face: &geometry::Face, vp_matrix: &Mat4) -> Option<V
     }
 
     // Apply Sutherland-Hodgman clipping against all 6 frustum planes
+    // IMPORTANT: Near plane must be clipped FIRST to ensure w > 0 for all subsequent operations
+    // This prevents division by zero or w=0 issues when geometry crosses the camera plane
     let planes = [
+        ClipPlane::Near,
         ClipPlane::Left,
         ClipPlane::Right,
         ClipPlane::Bottom,
         ClipPlane::Top,
-        ClipPlane::Near,
         ClipPlane::Far,
     ];
 
@@ -70,11 +72,11 @@ pub fn clip_face_to_frustum(face: &geometry::Face, vp_matrix: &Mat4) -> Option<V
 /// Check if all vertices are outside any single plane (trivial rejection)
 fn is_trivially_rejected(vertices: &[ClipVertex]) -> bool {
     let planes = [
+        ClipPlane::Near,
         ClipPlane::Left,
         ClipPlane::Right,
         ClipPlane::Bottom,
         ClipPlane::Top,
-        ClipPlane::Near,
         ClipPlane::Far,
     ];
 
@@ -599,5 +601,125 @@ mod tests {
             let result = compute_intersection_t(&v1, &v2, ClipPlane::Right);
             assert!(result.is_some(), "Should never return None for valid edges");
         }
+    }
+    #[test]
+    fn test_perspective_trivial_rejection() {
+        // Test case simulating perspective projection where w varies
+        // One vertex is close (low w), one is far (high w)
+        // This simulates a face stretching away from the camera
+
+        // Vertex 1: Close to camera, slightly left
+        // x = -2.0, w = 1.0 -> x/w = -2.0 (Outside Left)
+        let v1 = ClipVertex {
+            world_pos: Vec3::ZERO,
+            uv: (0.0, 0.0),
+            clip_pos: Vec4::new(-2.0, 0.0, 0.0, 1.0),
+            normal: Vec3::ZERO,
+        };
+
+        // Vertex 2: Far from camera, centered
+        // x = 0.0, w = 10.0 -> x/w = 0.0 (Inside)
+        let v2 = ClipVertex {
+            world_pos: Vec3::ZERO,
+            uv: (0.0, 0.0),
+            clip_pos: Vec4::new(0.0, 0.0, 0.0, 10.0),
+            normal: Vec3::ZERO,
+        };
+
+        // Vertex 3: Far from camera, slightly right
+        // x = 2.0, w = 10.0 -> x/w = 0.2 (Inside)
+        let v3 = ClipVertex {
+            world_pos: Vec3::ZERO,
+            uv: (0.0, 0.0),
+            clip_pos: Vec4::new(2.0, 0.0, 0.0, 10.0),
+            normal: Vec3::ZERO,
+        };
+
+        let vertices = vec![v1, v2, v3];
+
+        // Should NOT be trivially rejected because v2 and v3 are inside
+        assert!(
+            !is_trivially_rejected(&vertices),
+            "Face should not be trivially rejected if some vertices are inside"
+        );
+    }
+
+    #[test]
+    fn test_realistic_frustum_clipping() {
+        // Setup camera similar to user's headshot settings
+        let position = Vec3::new(0.0, 105.0, 120.0);
+        let target = Vec3::new(0.0, 105.0, 0.0); // Looking at head
+        let up = Vec3::Y;
+        let fov_deg: f32 = 30.0;
+        let aspect = 1.0; // Square render
+        let near = 0.1;
+        let far = 1000.0;
+
+        let view = Mat4::look_at_rh(position, target, up);
+        let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, near, far);
+        let vp_matrix = proj * view;
+
+        // Create a face representing the arm (approximate position)
+        // Arm is roughly at x=12, y=90..100, z=0
+        let face = geometry::Face {
+            vertices: vec![
+                geometry::Vertex {
+                    position: Vec3::new(12.0, 90.0, 0.0),
+                    normal: Vec3::ZERO,
+                    uv: (0.0, 0.0),
+                },
+                geometry::Vertex {
+                    position: Vec3::new(16.0, 90.0, 0.0),
+                    normal: Vec3::ZERO,
+                    uv: (1.0, 0.0),
+                },
+                geometry::Vertex {
+                    position: Vec3::new(16.0, 110.0, 0.0),
+                    normal: Vec3::ZERO,
+                    uv: (1.0, 1.0),
+                },
+            ],
+            texture_face: String::from("front"),
+        };
+
+        // Clip
+        let result = clip_face_to_frustum(&face, &vp_matrix);
+
+        // Should be fully visible (not clipped)
+        assert!(result.is_some(), "Face should be visible");
+        let clipped = result.unwrap();
+        // The face might be clipped if it intersects the near plane (z=0 vs camera z=120, near=0.1)
+        // Camera is at z=120, looking at z=0. View direction -Z.
+        // Geometry at z=0 is 120 units in front. Safe.
+        // So it should have 3 vertices.
+        assert_eq!(clipped.len(), 3, "Face should not be cut");
+
+        // Also test a point behind the camera
+        let face_behind = geometry::Face {
+            vertices: vec![
+                geometry::Vertex {
+                    position: Vec3::new(0.0, 105.0, 200.0), // Behind camera (z=200 > camera z=120)
+                    normal: Vec3::ZERO,
+                    uv: (0.0, 0.0),
+                },
+                geometry::Vertex {
+                    position: Vec3::new(10.0, 105.0, 200.0),
+                    normal: Vec3::ZERO,
+                    uv: (1.0, 0.0),
+                },
+                geometry::Vertex {
+                    position: Vec3::new(0.0, 115.0, 200.0),
+                    normal: Vec3::ZERO,
+                    uv: (0.0, 1.0),
+                },
+            ],
+            texture_face: String::from("front"),
+        };
+
+        let result_behind = clip_face_to_frustum(&face_behind, &vp_matrix);
+        assert!(
+            result_behind.is_none(),
+            "Points behind camera should be rejected"
+        );
     }
 }

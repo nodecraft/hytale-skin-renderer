@@ -38,54 +38,22 @@ fn main() -> Result<()> {
     log_info!("Rendering scene...");
     // TODO: Optimize texture loading - load texture once before parallel section and pass to all threads
     // This would require modifying BodyRenderer::render() to accept a pre-loaded Texture
-    let (image, image2, image3, image4) = thread::scope(|s| -> Result<_> {
-        let t1 = s.spawn(|| {
-            renderer.render(
-                &camera::Camera::front_right_view(),
-                600,
-                1024,
-                &player_texture_path,
-            )
-        });
-        let t2 = s.spawn(|| {
-            renderer.render(
-                &camera::Camera::back_right_view(),
-                600,
-                1024,
-                &player_texture_path,
-            )
-        });
-        let t3 = s.spawn(|| {
-            renderer.render(
-                &camera::Camera::front_left_view(),
-                600,
-                1024,
-                &player_texture_path,
-            )
-        });
+    let image4 = thread::scope(|s| -> Result<_> {
         let t4 = s.spawn(|| {
             renderer.render(
-                &camera::Camera::back_left_view(),
-                600,
+                &camera::PerspectiveCamera::headshot(),
+                1024,
                 1024,
                 &player_texture_path,
             )
         });
 
         // Fail-fast: first error propagates immediately
-        Ok((
-            t1.join().unwrap()?,
-            t2.join().unwrap()?,
-            t3.join().unwrap()?,
-            t4.join().unwrap()?,
-        ))
+        Ok(t4.join().unwrap()?)
     })?;
 
     log_info!("Saving output to {:?}", output_path);
-    output::export_png(&image, Path::new(&output_path.replace("{}", "front_right")))?;
-    output::export_png(&image2, Path::new(&output_path.replace("{}", "back_right")))?;
-    output::export_png(&image3, Path::new(&output_path.replace("{}", "front_left")))?;
-    output::export_png(&image4, Path::new(&output_path.replace("{}", "back_left")))?;
+    output::export_png(&image4, Path::new(&output_path.replace("{}", "player")))?;
 
     log_info!("Done!");
     Ok(())

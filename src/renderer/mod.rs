@@ -14,7 +14,7 @@ mod rasterizer;
 // Re-export public API
 pub use config::{LightConfig, RenderConfig, TintConfig};
 
-use crate::camera::Camera;
+use crate::camera::CameraProjection;
 use crate::error::Result;
 use crate::geometry::Face;
 use crate::models::Vector3;
@@ -33,7 +33,7 @@ use postprocess::apply_blur;
 pub fn render_scene(
     faces: &[(Face, glam::Mat4, Option<crate::models::Shape>)],
     texture: &Texture,
-    camera: &Camera,
+    camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
 ) -> Result<RgbaImage> {
@@ -54,7 +54,7 @@ pub fn render_scene_tinted(
         Option<Arc<crate::texture::TintGradient>>,
     )],
     texture: &Texture,
-    camera: &Camera,
+    camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
     tint_config: &TintConfig,
@@ -81,7 +81,7 @@ pub fn render_scene_tinted_with_config(
         Option<Arc<crate::texture::TintGradient>>,
     )],
     texture: &Texture,
-    camera: &Camera,
+    camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
     tint_config: &TintConfig,
@@ -111,7 +111,7 @@ pub fn render_scene_tinted_with_config(
 pub fn render_scene_with_shape(
     faces: &[(Face, glam::Mat4)],
     texture: &Texture,
-    camera: &Camera,
+    camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
     shape: Option<&crate::models::Shape>,
@@ -136,7 +136,7 @@ pub fn render_scene_with_shape(
 pub fn render_scene_with_shape_debug(
     faces: &[(Face, glam::Mat4, Option<crate::models::Shape>)],
     texture: &Texture,
-    camera: &Camera,
+    camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
     debug_mode: bool,
@@ -179,7 +179,7 @@ fn render_scene_internal(
         Option<Arc<crate::texture::TintGradient>>,
     )],
     texture: &Texture,
-    camera: &Camera,
+    camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
     debug_mode: bool,

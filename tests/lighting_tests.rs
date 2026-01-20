@@ -80,7 +80,7 @@ fn test_render_with_lighting_enabled() {
     let faces = generate_geometry(&shape, Mat4::IDENTITY);
     let face_data: Vec<_> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None))
+        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
         .collect();
 
     let tint_config = TintConfig::default();
@@ -119,7 +119,7 @@ fn test_render_with_lighting_disabled() {
     let faces = generate_geometry(&shape, Mat4::IDENTITY);
     let face_data: Vec<_> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None))
+        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
         .collect();
 
     let tint_config = TintConfig::default();
@@ -153,7 +153,7 @@ fn test_top_face_brighter_than_bottom() {
     let faces = generate_geometry(&shape, Mat4::IDENTITY);
     let face_data: Vec<_> = faces
         .into_iter()
-        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None))
+        .map(|f| (f, Mat4::IDENTITY, Some(shape.clone()), None, None, None))
         .collect();
 
     let tint_config = TintConfig::default();

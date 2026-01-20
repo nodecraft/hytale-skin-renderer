@@ -78,58 +78,30 @@ pub(crate) fn render_face_to_image_tinted(
         .map(|v| v.uv)
         .collect();
 
-    if vertices.len() == 4 && face_uvs.len() == 4 {
-        // Quad: render as two triangles (0-1-2, 0-2-3)
-        render_triangle_tinted(
-            image,
-            depth_buffer,
-            output_width,
-            &[vertices[0], vertices[1], vertices[2]],
-            &[face_uvs[0], face_uvs[1], face_uvs[2]],
-            texture,
-            uv_face,
-            face_width,
-            face_height,
-            render_face.node_name.as_deref(),
-            effective_tint_config,
-            config,
-            render_face.tint_gradient.as_deref(),
-            render_face.normal,
-        )?;
-        render_triangle_tinted(
-            image,
-            depth_buffer,
-            output_width,
-            &[vertices[0], vertices[2], vertices[3]],
-            &[face_uvs[0], face_uvs[2], face_uvs[3]],
-            texture,
-            uv_face,
-            face_width,
-            face_height,
-            render_face.node_name.as_deref(),
-            effective_tint_config,
-            config,
-            render_face.tint_gradient.as_deref(),
-            render_face.normal,
-        )?;
-    } else if vertices.len() >= 3 && face_uvs.len() >= 3 {
-        // Triangle or polygon: render first triangle
-        render_triangle_tinted(
-            image,
-            depth_buffer,
-            output_width,
-            &[vertices[0], vertices[1], vertices[2]],
-            &[face_uvs[0], face_uvs[1], face_uvs[2]],
-            texture,
-            uv_face,
-            face_width,
-            face_height,
-            render_face.node_name.as_deref(),
-            effective_tint_config,
-            config,
-            render_face.tint_gradient.as_deref(),
-            render_face.normal,
-        )?;
+    if vertices.len() >= 3 && face_uvs.len() >= 3 {
+        // Render generically as a triangle fan
+        // This handles triangles, quads, and clipped polygons (pentagons, hexagons, etc.)
+        // Triangle 0: (v0, v1, v2)
+        // Triangle 1: (v0, v2, v3)
+        // ...
+        for i in 1..(vertices.len() - 1) {
+            render_triangle_tinted(
+                image,
+                depth_buffer,
+                output_width,
+                &[vertices[0], vertices[i], vertices[i + 1]],
+                &[face_uvs[0], face_uvs[i], face_uvs[i + 1]],
+                texture,
+                uv_face,
+                face_width,
+                face_height,
+                render_face.node_name.as_deref(),
+                effective_tint_config,
+                config,
+                render_face.tint_gradient.as_deref(),
+                render_face.normal,
+            )?;
+        }
     }
 
     Ok(())

@@ -602,25 +602,30 @@ pub fn attach_cape(
 /// This includes both the main hair nodes (HairBase, Bangs, etc.) and their common child parts
 pub fn is_hair_node(node_name: &str) -> bool {
     // Exclude non-hair body parts that might have similar names
-    let exclusions = ["Eye", "Arm", "Leg", "Pelvis", "Chest", "Belly", "Thigh", "Neck"];
+    let exclusions = [
+        "Eye", "Arm", "Leg", "Pelvis", "Chest", "Belly", "Thigh", "Neck",
+    ];
     if exclusions.iter().any(|pattern| node_name.contains(pattern)) {
         return false;
     }
 
     // Main hair identifiers
     let hair_patterns = ["Hair", "hair", "Bangs", "bangs", "Bun", "Puff"];
-    if hair_patterns.iter().any(|pattern| node_name.contains(pattern)) {
+    if hair_patterns
+        .iter()
+        .any(|pattern| node_name.contains(pattern))
+    {
         return true;
     }
 
     // Common hair part names (children of HairBase, etc.)
     // These are generic but commonly used in hair models
     let hair_part_patterns = [
-        "Top", "Side", "Front", "Back",
-        "Strand", "Corner", "Long",
-        "Afro", "Curl", "Wave"
+        "Top", "Side", "Front", "Back", "Strand", "Corner", "Long", "Afro", "Curl", "Wave",
     ];
-    hair_part_patterns.iter().any(|pattern| node_name.contains(pattern))
+    hair_part_patterns
+        .iter()
+        .any(|pattern| node_name.contains(pattern))
 }
 
 /// Apply part-based culling to hair faces in a specific range
@@ -648,7 +653,7 @@ pub fn apply_hair_culling_to_range(
                 let top_parts = ["Top"];
                 !top_parts.iter().any(|&part| node_name.contains(part))
             }
-            _ => true,  // Keep all parts for other modes
+            _ => true, // Keep all parts for other modes
         }
     };
 
@@ -663,4 +668,3 @@ pub fn apply_hair_culling_to_range(
         }
     }
 }
-

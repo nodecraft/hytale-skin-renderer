@@ -371,8 +371,9 @@ impl BodyRenderer {
                 let face_type = &self.faces[i].0.texture_face;
                 let node_name = &self.faces[i].3;
 
-                let should_remove = face_type == "bottom" ||
-                    (face_type == "top" && node_name.as_ref().map_or(false, |n| n.contains("Base")));
+                let should_remove = face_type == "bottom"
+                    || (face_type == "top"
+                        && node_name.as_ref().map_or(false, |n| n.contains("Base")));
 
                 if should_remove {
                     self.faces.remove(i);
@@ -474,7 +475,7 @@ impl BodyRenderer {
 
     pub fn render(
         &self,
-        camera: &camera::Camera,
+        camera: &dyn camera::CameraProjection,
         output_width: u32,
         output_height: u32,
         base_texture_path: &Path,

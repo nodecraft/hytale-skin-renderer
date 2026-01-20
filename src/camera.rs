@@ -3,6 +3,19 @@
 use crate::models::Vector3;
 use glam::{Mat4, Vec3};
 
+/// Trait for camera types that can provide projection matrices
+///
+/// Implement this trait for any camera type to enable it to work with the renderer.
+/// The renderer uses `view_projection_matrix` for transforming vertices and
+/// `calculate_depth` for depth sorting.
+pub trait CameraProjection {
+    /// Get the combined view-projection matrix
+    fn view_projection_matrix(&self, output_width: u32, output_height: u32) -> Mat4;
+
+    /// Calculate depth for a point (for sorting)
+    fn calculate_depth(&self, point: Vector3) -> f32;
+}
+
 /// Camera configuration for orthographic projection
 pub struct Camera {
     /// Camera position in world space
@@ -84,6 +97,58 @@ impl Camera {
         }
     }
 
+    /// Create a camera preset for headshot view
+    /// Positioned directly in front of the character's head for a close-up portrait
+    pub fn headshot() -> Self {
+        Camera {
+            position: Vec3::new(0.0, 100.0, 150.0),
+            target: Vec3::new(0.0, 100.0, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            ortho_size: 30.0,
+            near: 0.0000001,
+            far: 1000.0,
+        }
+    }
+
+    /// Create a camera preset for isometric head view
+    /// Positioned at an angle to show the head from a three-quarter perspective
+    pub fn isometric_head() -> Self {
+        Camera {
+            position: Vec3::new(-175.0, 175.0, 175.0),
+            target: Vec3::new(0.0, 100.0, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            ortho_size: 90.0,
+            near: 0.1,
+            far: 1000.0,
+        }
+    }
+
+    /// Create a camera preset for full body front view
+    /// Positioned directly in front of the character showing the entire body head-on
+    pub fn full_body_front() -> Self {
+        Camera {
+            position: Vec3::new(0.0, 63.5, 150.0),
+            target: Vec3::new(0.0, 63.5, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            ortho_size: 130.0,
+            near: 0.1,
+            far: 1000.0,
+        }
+    }
+
+    /// Create a camera preset for player bust view
+    /// Positioned to show the head and upper torso (bust shot), framing from mid-forearm upward
+    pub fn player_bust() -> Self {
+        Camera {
+            position: Vec3::new(0.0, 92.0, 85.0),
+            target: Vec3::new(0.0, 94.0, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            ortho_size: 62.0,
+            near: 0.1,
+            far: 1000.0,
+        }
+    }
+
     /// Create a camera with custom position and target
     pub fn new(position: Vec3, target: Vec3, ortho_size: f32) -> Self {
         Camera {
@@ -155,6 +220,162 @@ impl Camera {
         let world_point = Vec3::new(point.x, point.y, point.z);
         let view_point = view_matrix.transform_point3(world_point);
         -view_point.z // Negative Z is forward in right-handed coordinates
+    }
+}
+
+impl CameraProjection for Camera {
+    fn view_projection_matrix(&self, output_width: u32, output_height: u32) -> Mat4 {
+        self.projection_matrix(output_width, output_height) * self.view_matrix()
+    }
+
+    fn calculate_depth(&self, point: Vector3) -> f32 {
+        Camera::calculate_depth(self, point)
+    }
+}
+
+/// Camera configuration for perspective projection
+///
+/// Use this camera type when orthographic projection causes clipping or culling
+/// issues, particularly for close-up shots like headshots where vertices may
+/// fall behind the near plane.
+pub struct PerspectiveCamera {
+    /// Camera position in world space
+    pub position: Vec3,
+    /// Camera target (what it's looking at)
+    pub target: Vec3,
+    /// Up vector
+    pub up: Vec3,
+    /// Vertical field of view in degrees
+    pub fov_y: f32,
+    /// Near clipping plane
+    pub near: f32,
+    /// Far clipping plane
+    pub far: f32,
+}
+
+impl PerspectiveCamera {
+    /// Create a perspective camera for headshot view
+    /// Uses a narrower FOV to reduce distortion while avoiding clipping
+    pub fn headshot() -> Self {
+        PerspectiveCamera {
+            // Position directly in front of head, pulled back
+            position: Vec3::new(0.0, 107.0, 120.0),
+            // Target the center of the head
+            target: Vec3::new(0.0, 107.0, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            // Wider FOV to show full head
+            fov_y: 21.0,
+            near: 0.1,
+            far: 1000.0,
+        }
+    }
+
+    /// Create a perspective camera for isometric head view
+    /// Positioned at an angle to show the head from a three-quarter perspective
+    pub fn isometric_head() -> Self {
+        PerspectiveCamera {
+            position: Vec3::new(-80.0, 140.0, 80.0),
+            target: Vec3::new(0.0, 100.0, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            fov_y: 35.0,
+            near: 1.0,
+            far: 1000.0,
+        }
+    }
+
+    /// Create a perspective camera for player bust view
+    /// Shows head and upper torso with natural perspective
+    pub fn player_bust() -> Self {
+        PerspectiveCamera {
+            position: Vec3::new(0.0, 92.0, 100.0),
+            target: Vec3::new(0.0, 94.0, 0.0),
+            up: Vec3::new(0.0, 1.0, 0.0),
+            fov_y: 40.0,
+            near: 1.0,
+            far: 1000.0,
+        }
+    }
+
+    /// Create a perspective camera with custom parameters
+    pub fn new(position: Vec3, target: Vec3, fov_y: f32) -> Self {
+        PerspectiveCamera {
+            position,
+            target,
+            up: Vec3::new(0.0, 1.0, 0.0),
+            fov_y,
+            near: 0.1,
+            far: 1000.0,
+        }
+    }
+
+    /// Get the view matrix (world to camera space)
+    pub fn view_matrix(&self) -> Mat4 {
+        Mat4::look_at_rh(self.position, self.target, self.up)
+    }
+
+    /// Get the perspective projection matrix
+    pub fn projection_matrix(&self, output_width: u32, output_height: u32) -> Mat4 {
+        let aspect = output_width as f32 / output_height as f32;
+        let fov_radians = self.fov_y.to_radians();
+
+        Mat4::perspective_rh(fov_radians, aspect, self.near, self.far)
+    }
+
+    /// Get the combined view-projection matrix
+    pub fn view_projection_matrix(&self, output_width: u32, output_height: u32) -> Mat4 {
+        self.projection_matrix(output_width, output_height) * self.view_matrix()
+    }
+
+    /// Project a 3D point to 2D screen space
+    pub fn project_point(
+        &self,
+        point: Vector3,
+        output_width: u32,
+        output_height: u32,
+    ) -> Option<(f32, f32, f32)> {
+        let vp_matrix = self.view_projection_matrix(output_width, output_height);
+        let world_point = Vec3::new(point.x, point.y, point.z);
+
+        // Transform to clip space
+        let clip_vec = vp_matrix * world_point.extend(1.0);
+
+        // Check if point is behind camera (w <= 0 means behind)
+        if clip_vec.w <= 0.0 {
+            return None;
+        }
+
+        // Perspective divide
+        let ndc = clip_vec.truncate() / clip_vec.w;
+
+        // Check if point is outside NDC bounds
+        if ndc.z > 1.0 || ndc.z < -1.0 {
+            return None;
+        }
+
+        // Convert from NDC (-1 to 1) to screen space (0 to width/height)
+        let screen_x = (ndc.x + 1.0) * 0.5 * output_width as f32;
+        let screen_y = (1.0 - ndc.y) * 0.5 * output_height as f32; // Flip Y axis
+        let depth = ndc.z;
+
+        Some((screen_x, screen_y, depth))
+    }
+
+    /// Calculate depth for a point (for sorting)
+    pub fn calculate_depth(&self, point: Vector3) -> f32 {
+        let view_matrix = self.view_matrix();
+        let world_point = Vec3::new(point.x, point.y, point.z);
+        let view_point = view_matrix.transform_point3(world_point);
+        -view_point.z // Negative Z is forward in right-handed coordinates
+    }
+}
+
+impl CameraProjection for PerspectiveCamera {
+    fn view_projection_matrix(&self, output_width: u32, output_height: u32) -> Mat4 {
+        self.projection_matrix(output_width, output_height) * self.view_matrix()
+    }
+
+    fn calculate_depth(&self, point: Vector3) -> f32 {
+        PerspectiveCamera::calculate_depth(self, point)
     }
 }
 
