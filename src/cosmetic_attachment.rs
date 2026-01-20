@@ -1,7 +1,9 @@
-use crate::{cosmetics, geometry, models, renderer, scene, texture};
+use crate::{cosmetics, geometry, models, renderer, scene, skin, texture};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+
+use crate::log_debug;
 
 /// Extended face that includes node name for tint mapping and specific texture/tint
 pub type TintedFace = renderer::RenderableFace;
@@ -187,6 +189,21 @@ pub fn attach_variant(
     }
 }
 
+/// Check if a node in a cosmetic model should be tinted
+fn should_tint_node(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    // Exclude parts that are typically not tinted in accessories
+    let exclusions = [
+        "hat", "cap", "rim", "frame", "metal", "buckle", "glass", "lens",
+    ];
+    for &pattern in &exclusions {
+        if lower.contains(pattern) {
+            return false;
+        }
+    }
+    true
+}
+
 fn process_children(
     children: &[models::Node],
     parent_transform: glam::Mat4,
@@ -247,8 +264,10 @@ fn process_children(
                     } else {
                         None
                     }
-                } else {
+                } else if should_tint_node(&child.name) {
                     tint.clone()
+                } else {
+                    None
                 };
 
                 let geometry = geometry::generate_geometry(shape, world_transform);
@@ -341,8 +360,6 @@ pub fn attach_cosmetic(
 
         // 2. Resolve Color
         // Find if any modifier looks like a color.
-        // We can't strictly know without a color list, but usually if it's not the variant, it's the color.
-        // Or we check against texture keys if they exist.
         // For Capes: ID.Color.Variant -> Color is modifiers[0] if variant is modifiers[1].
         let color_id = modifiers.iter().find(|&&m| Some(m) != variant_id).copied();
 
@@ -367,20 +384,7 @@ pub fn attach_cosmetic(
                     None
                 };
 
-                // 5. Resolve Tint
-                // If we have direct base colors (from TextureDefinition), we might not use TintGradient,
-                // OR we might use them as a specific override.
-                // However, existing logic for FaceAccessories implies "Texture + No Tint" OR "Greyscale + Tint".
-                // Let's stick to: if we resolved a specific colored texture, use it without gradient tinting (unless needed?).
-                // But wait, SilverHoopsBead has "BaseColor" in the texture definition. This might be for UI or additional tinting?
-                // For now, if we found a direct texture (not greyscale), we assume it's pre-colored.
-
-                // If we fell back to greyscale texture, we need a gradient.
-                // If we fell back to greyscale texture, we need a gradient.
                 let tint = if let Some(_colors) = texture_base_colors {
-                    // Direct colored texture was found (not greyscale).
-                    // These textures are already fully colored, so we should NOT apply tinting.
-                    // The base colors are just metadata for UI purposes.
                     None
                 } else {
                     // Check Gradient Set
@@ -397,17 +401,6 @@ pub fn attach_cosmetic(
                                 if let Some(set) = gradient_sets.get(other_gradient) {
                                     if let Some(grad_def) = set.gradients.get(color) {
                                         if let Some(texture_path_str) = &grad_def.texture {
-                                            // Handle relative paths that might overlap with base assumptions
-                                            // texture_path_str likely includes "TintGradients/"
-                                            // If we join "assets" + texture_path_str, it should be fine ("assets/TintGradients/...")
-
-                                            // Ensure we don't end up with "assets/TintGradients/TintGradients/..." if we were using a different base
-                                            // Here we use "assets" as base, so "assets/TintGradients/..." is correct.
-                                            // But let's be safe and use "assets/Common" if it doesn't start with it?
-                                            // Actually, `from_file` expects relative to CWD usually? or absolute?
-                                            // The previous code used `Path::new("assets").join(texture_path_str)`.
-                                            // Let's verify if `texture_path_str` starts with `TintGradients`.
-
                                             let gradient_path = if texture_path_str
                                                 .starts_with("TintGradients")
                                             {
@@ -417,9 +410,10 @@ pub fn attach_cosmetic(
                                                     .join(texture_path_str)
                                             };
 
-                                            texture::TintGradient::from_file(&gradient_path)
+                                            let gradient = texture::TintGradient::from_file(&gradient_path)
                                                 .ok()
-                                                .map(Arc::new)
+                                                .map(Arc::new);
+                                            gradient
                                         } else {
                                             None
                                         }

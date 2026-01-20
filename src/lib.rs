@@ -54,6 +54,15 @@ macro_rules! log_print {
     }
 }
 
+#[macro_export]
+macro_rules! log_debug {
+    ($($arg:tt)*) => {
+        if cfg!(debug_assertions) {
+            println!("[DEBUG] {}", format!($($arg)*));
+        }
+    }
+}
+
 /// High-level API for rendering a blockymodel to PNG
 ///
 /// This function provides a convenient way to render a blockymodel file

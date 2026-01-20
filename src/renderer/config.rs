@@ -101,6 +101,13 @@ impl TintConfig {
             }
         }
 
+        // Handle cape tinting
+        if node_name.contains("Cape") {
+            if let Some(ref cape) = self.cape {
+                return Some(cape);
+            }
+        }
+
         // Default to skin tint for everything else (body, head, hands, etc.)
         Some(&self.skin)
     }

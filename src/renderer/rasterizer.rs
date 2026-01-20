@@ -180,10 +180,17 @@ pub(crate) fn render_triangle_tinted(
                             + config.light_config.diffuse * n_dot_l)
                             .min(1.0);
 
+                        // Gamma-correct shading
+                        // Convert sRGB to linear, apply lighting, then back to sRGB
+                        let apply_gamma = |c: u8| -> u8 {
+                            let linear = (c as f32 / 255.0).powf(2.2) * lighting;
+                            (linear.powf(1.0 / 2.2) * 255.0).clamp(0.0, 255.0) as u8
+                        };
+
                         image::Rgba([
-                            (pixel[0] as f32 * lighting) as u8,
-                            (pixel[1] as f32 * lighting) as u8,
-                            (pixel[2] as f32 * lighting) as u8,
+                            apply_gamma(pixel[0]),
+                            apply_gamma(pixel[1]),
+                            apply_gamma(pixel[2]),
                             pixel[3], // Alpha unchanged
                         ])
                     } else {
