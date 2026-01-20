@@ -335,9 +335,12 @@ impl BodyRenderer {
                         HeadAccessoryCulling::HalfCovering
                     } else {
                         HeadAccessoryCulling::None
-                    }
+                    },
                 );
             }
+
+            // Track face count before attaching to identify head accessory faces
+            let face_count_before = self.faces.len();
 
             cosmetic_attachment::attach_cosmetic(
                 id_full,
@@ -348,6 +351,17 @@ impl BodyRenderer {
                 &mut self.shapes,
                 &self.tint_config,
             );
+
+            // Filter out bottom faces from head accessory geometry
+            // These faces are inside the head volume and should not be visible
+            let mut i = face_count_before;
+            while i < self.faces.len() {
+                if self.faces[i].0.texture_face == "bottom" {
+                    self.faces.remove(i);
+                } else {
+                    i += 1;
+                }
+            }
         }
 
         // Overpants
