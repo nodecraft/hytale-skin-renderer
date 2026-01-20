@@ -50,6 +50,7 @@ pub struct CosmeticRegistry {
     pub face_accessories: HashMap<String, CosmeticDefinition>,
     pub capes: HashMap<String, CosmeticDefinition>,
     pub ear_accessories: HashMap<String, CosmeticDefinition>,
+    pub gloves: HashMap<String, CosmeticDefinition>,
 }
 
 pub fn is_valid_cosmetic_id(id: &str) -> bool {
@@ -87,6 +88,7 @@ impl CosmeticRegistry {
             face_accessories: load_file("Cosmetics/CharacterCreator/FaceAccessory.json"),
             capes: load_file("Cosmetics/CharacterCreator/Capes.json"),
             ear_accessories: load_file("Cosmetics/CharacterCreator/EarAccessory.json"),
+            gloves: load_file("Cosmetics/CharacterCreator/Gloves.json"),
         })
     }
 

@@ -284,6 +284,18 @@ impl BodyRenderer {
                 &self.tint_config,
             );
         }
+
+        // Gloves
+        if let Some(ref id_full) = config.skin.gloves {
+            cosmetic_attachment::attach_cosmetic(
+                id_full,
+                &self.registry.gloves,
+                &self.scene,
+                &mut self.faces,
+                &mut self.shapes,
+                &self.tint_config,
+            );
+        }
     }
 
     pub fn render(

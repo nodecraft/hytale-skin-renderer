@@ -88,6 +88,8 @@ pub struct ResolvedTints {
     pub face_accessory_color: Option<PathBuf>,
     /// Cape color gradient path (or header color)
     pub cape_color: Option<PathBuf>,
+    /// Gloves color gradient path
+    pub gloves_color: Option<PathBuf>,
 }
 
 impl ResolvedTints {
@@ -174,6 +176,9 @@ impl ResolvedTints {
         // Actually many capes have "GradientSet", e.g. "Colored_Cotton".
         let cape_color = resolve_gradient_set(skin_data.cape.as_ref(), &registry.capes, None);
 
+        // Gloves: "FlowerBracer.Gold_Red"
+        let gloves_color = resolve_gradient_set(skin_data.gloves.as_ref(), &registry.gloves, None);
+
         ResolvedTints {
             base_path: base_path.to_path_buf(),
             skin_tone,
@@ -182,6 +187,7 @@ impl ResolvedTints {
             underwear_color,
             face_accessory_color,
             cape_color,
+            gloves_color,
         }
     }
 }
@@ -217,6 +223,7 @@ mod tests {
             face_accessories: HashMap::new(),
             capes: HashMap::new(),
             ear_accessories: HashMap::new(),
+            gloves: HashMap::new(),
         };
 
         // Mock Haircut
