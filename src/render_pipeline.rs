@@ -1,10 +1,10 @@
 use crate::{
     animation, camera,
     cosmetic_attachment::{self, TintedFace},
-    cosmetics, geometry, models, output, renderer, scene, skin, texture,
+    cosmetics, models, renderer, scene, skin, texture,
 };
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 pub struct BodyRenderer {

@@ -313,7 +313,6 @@ fn render_scene_internal(
         }
     }
 
-
     // Render each face
     for render_face in &render_faces {
         if debug_mode {
