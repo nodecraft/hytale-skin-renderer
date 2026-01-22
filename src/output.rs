@@ -252,6 +252,8 @@ fn export_gif_ffmpeg(
         .arg("palette.png")
         .arg("-lavfi")
         .arg("paletteuse=dither=bayer:bayer_scale=5")
+        .arg("-gifflags")
+        .arg("-offsetting")
         .arg("-loop")
         .arg("0")
         .arg(&output_path)
