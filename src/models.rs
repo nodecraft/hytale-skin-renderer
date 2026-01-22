@@ -409,6 +409,11 @@ pub fn parse_blockymodel(json: &str) -> Result<BlockyModel> {
         .map_err(|e| Error::Parse(format!("Failed to parse blockymodel JSON: {}", e)))
 }
 
+pub fn parse_blockymodel_from_bytes(data: &[u8]) -> Result<BlockyModel> {
+    serde_json::from_slice(data)
+        .map_err(|e| Error::Parse(format!("Failed to parse blockymodel JSON: {}", e)))
+}
+
 pub fn parse_blockymodel_from_file(path: &std::path::Path) -> Result<BlockyModel> {
     let contents = std::fs::read_to_string(path)?;
     parse_blockymodel(&contents)
@@ -416,6 +421,11 @@ pub fn parse_blockymodel_from_file(path: &std::path::Path) -> Result<BlockyModel
 
 pub fn parse_blockyanim(json: &str) -> Result<BlockyAnimation> {
     serde_json::from_str(json)
+        .map_err(|e| Error::Parse(format!("Failed to parse blockyanim JSON: {}", e)))
+}
+
+pub fn parse_blockyanim_from_bytes(data: &[u8]) -> Result<BlockyAnimation> {
+    serde_json::from_slice(data)
         .map_err(|e| Error::Parse(format!("Failed to parse blockyanim JSON: {}", e)))
 }
 

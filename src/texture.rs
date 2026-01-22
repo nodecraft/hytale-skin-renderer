@@ -148,6 +148,11 @@ impl TintGradient {
         Ok(Self::from_image(&image))
     }
 
+    pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        let image = image::load_from_memory(data)?;
+        Ok(Self::from_image(&image))
+    }
+
     pub fn from_image(image: &DynamicImage) -> Self {
         let (width, height) = image.dimensions();
         let mut pixels = Vec::with_capacity(width as usize);

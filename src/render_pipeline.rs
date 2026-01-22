@@ -1,5 +1,7 @@
 use crate::{
-    animation, camera,
+    animation,
+    asset_provider::{AssetProvider, FsAssetProvider},
+    camera,
     cosmetic_attachment::{self, TintedFace},
     cosmetics, models, renderer, scene, skin, texture,
 };
@@ -25,6 +27,7 @@ pub struct BodyRenderer {
     pub player_texture_dimensions: (u32, u32),
     pub active_head_accessory_culling: Option<HeadAccessoryCulling>,
     pub hair_face_range: Option<(usize, usize)>, // (start_index, end_index) of hair faces
+    pub asset_provider: Arc<dyn AssetProvider>,
 }
 
 impl BodyRenderer {
@@ -35,9 +38,30 @@ impl BodyRenderer {
         fallbacks_path: Option<&Path>,
         player_texture_dimensions: (u32, u32),
     ) -> crate::Result<Self> {
-        let model = models::parse_blockymodel_from_file(model_path)
+        let provider = Arc::new(FsAssetProvider);
+        Self::new_with_provider(
+            model_path,
+            anim_path,
+            registry,
+            fallbacks_path,
+            player_texture_dimensions,
+            provider,
+        )
+    }
+
+    pub fn new_with_provider(
+        model_path: &Path,
+        anim_path: &Path,
+        registry: Arc<cosmetics::CosmeticRegistry>,
+        fallbacks_path: Option<&Path>,
+        player_texture_dimensions: (u32, u32),
+        provider: Arc<dyn AssetProvider>,
+    ) -> crate::Result<Self> {
+        let model_bytes = provider.read_bytes(model_path)?;
+        let model = models::parse_blockymodel_from_bytes(&model_bytes)
             .map_err(|e| crate::Error::Parse(e.to_string()))?;
-        let animation = models::parse_blockyanim_from_file(anim_path)
+        let animation_bytes = provider.read_bytes(anim_path)?;
+        let animation = models::parse_blockyanim_from_bytes(&animation_bytes)
             .map_err(|e| crate::Error::Parse(e.to_string()))?;
 
         let pose = animation::sample_animation(&animation, 0.0);
@@ -45,9 +69,8 @@ impl BodyRenderer {
 
         // Load fallbacks
         let fallbacks = if let Some(path) = fallbacks_path {
-            if let Ok(file) = std::fs::File::open(path) {
-                let reader = std::io::BufReader::new(file);
-                serde_json::from_reader(reader).unwrap_or_default()
+            if let Ok(bytes) = provider.read_bytes(path) {
+                serde_json::from_slice(&bytes).unwrap_or_default()
             } else {
                 HashMap::new()
             }
@@ -68,6 +91,7 @@ impl BodyRenderer {
             player_texture_dimensions,
             active_head_accessory_culling: None,
             hair_face_range: None,
+            asset_provider: provider,
         })
     }
 
@@ -76,15 +100,18 @@ impl BodyRenderer {
         skin_config_path: &Path,
         tint_base_path: &Path,
     ) -> crate::Result<Self> {
-        let skin_config = skin::SkinConfig::from_file(skin_config_path)
+        let skin_bytes = self.asset_provider.read_bytes(skin_config_path)?;
+        let skin_config = skin::SkinConfig::from_bytes(&skin_bytes)
             .map_err(|e| crate::Error::Parse(e.to_string()))?; // Simplification
 
         let tints =
             skin::ResolvedTints::from_skin_config(&skin_config, tint_base_path, &self.registry);
 
-        let skin_tint = texture::TintGradient::from_file(&tints.skin_tone)?;
+        let skin_tint_bytes = self.asset_provider.read_bytes(&tints.skin_tone)?;
+        let skin_tint = texture::TintGradient::from_bytes(&skin_tint_bytes)?;
         self.tint_config = renderer::TintConfig::with_skin(skin_tint);
-        self.tint_config.apply_resolved_tints(&tints);
+        self.tint_config
+            .apply_resolved_tints_with_provider(&tints, self.asset_provider.as_ref());
 
         // Attach all cosmetics based on skin config
         self.attach_base_body();
@@ -118,6 +145,7 @@ impl BodyRenderer {
     }
 
     fn attach_from_skin_config(&mut self, config: &skin::SkinConfig) {
+        let provider = self.asset_provider.as_ref();
         // Filter out Head front face when Face cosmetic is present
         if config.skin.face.is_some() {
             self.faces.retain(|render_face| {
@@ -138,6 +166,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
         if let Some(ref fid) = config.skin.eyes {
@@ -149,6 +178,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
         if let Some(ref fid) = config.skin.eyebrows {
@@ -160,6 +190,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
         if let Some(ref id_full) = config.skin.mouth {
@@ -171,6 +202,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
         if let Some(ref id_full) = config.skin.facial_hair {
@@ -184,6 +216,7 @@ impl BodyRenderer {
                     &mut self.faces,
                     &mut self.shapes,
                     &self.tint_config,
+                    provider,
                 );
             }
         }
@@ -196,6 +229,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -221,6 +255,7 @@ impl BodyRenderer {
                                 &mut self.faces,
                                 &mut self.shapes,
                                 &self.tint_config,
+                                provider,
                             );
                         }
                     }
@@ -240,6 +275,7 @@ impl BodyRenderer {
                                 &mut self.faces,
                                 &mut self.shapes,
                                 &self.tint_config,
+                                provider,
                             );
                             attached = true;
                         }
@@ -255,6 +291,7 @@ impl BodyRenderer {
                         &mut self.faces,
                         &mut self.shapes,
                         &self.tint_config,
+                        provider,
                     );
                 }
             }
@@ -277,6 +314,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -290,6 +328,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -303,6 +342,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -316,6 +356,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -329,6 +370,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -361,6 +403,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
 
             // Dynamic spatial culling: Identify and remove faces that are internal to the head volume.
@@ -452,6 +495,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -465,6 +509,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -478,6 +523,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -491,6 +537,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -504,6 +551,7 @@ impl BodyRenderer {
                 &mut self.faces,
                 &mut self.shapes,
                 &self.tint_config,
+                provider,
             );
         }
 
@@ -539,7 +587,8 @@ impl BodyRenderer {
         output_height: u32,
         base_texture_path: &Path,
     ) -> crate::Result<image::RgbaImage> {
-        let texture = texture::Texture::from_file(base_texture_path)?;
+        let texture_bytes = self.asset_provider.read_bytes(base_texture_path)?;
+        let texture = texture::Texture::from_bytes(&texture_bytes)?;
 
         renderer::render_scene_tinted(
             &self.faces,

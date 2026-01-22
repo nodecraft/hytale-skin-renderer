@@ -1,9 +1,9 @@
-use crate::error::Result;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
+
+use crate::asset_provider::{AssetProvider, FsAssetProvider};
+use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -84,61 +84,63 @@ pub fn is_valid_cosmetic_id(id: &str) -> bool {
 
 impl CosmeticRegistry {
     pub fn load_from_assets(assets_path: &Path) -> Result<Self> {
-        let load_file = |path: &str| -> HashMap<String, CosmeticDefinition> {
+        let provider = FsAssetProvider;
+        Self::load_from_provider(assets_path, &provider)
+    }
+
+    pub fn load_from_provider(assets_path: &Path, provider: &dyn AssetProvider) -> Result<Self> {
+        let load_file = |path: &str| -> Result<HashMap<String, CosmeticDefinition>> {
             let mut map = HashMap::new();
             let full_path = assets_path.join(path);
-            if let Ok(file) = File::open(&full_path) {
-                let reader = BufReader::new(file);
-                if let Ok(cosmetics) = serde_json::from_reader::<_, Vec<CosmeticDefinition>>(reader)
-                {
-                    for cosmetic in cosmetics {
-                        map.insert(cosmetic.id.clone(), cosmetic);
-                    }
-                } else {
-                    eprintln!("Failed to parse cosmetics from {}", path);
-                }
+            let bytes = provider.read_bytes(&full_path)?;
+            let cosmetics =
+                serde_json::from_slice::<Vec<CosmeticDefinition>>(&bytes).map_err(|e| {
+                    Error::Parse(format!("Failed to parse cosmetics from {}: {}", path, e))
+                })?;
+            for cosmetic in cosmetics {
+                map.insert(cosmetic.id.clone(), cosmetic);
             }
-            map
+            Ok(map)
         };
 
-        let load_gradient_sets = |path: &str| -> HashMap<String, GradientSet> {
+        let load_gradient_sets = |path: &str| -> Result<HashMap<String, GradientSet>> {
             let mut map = HashMap::new();
             let full_path = assets_path.join(path);
-            if let Ok(file) = File::open(&full_path) {
-                let reader = BufReader::new(file);
-                if let Ok(sets) = serde_json::from_reader::<_, Vec<GradientSet>>(reader) {
-                    for set in sets {
-                        if let Some(id) = &set.id {
-                            map.insert(id.clone(), set);
-                        }
-                    }
-                } else {
-                    eprintln!("Failed to parse gradient sets from {}", path);
+            let bytes = provider.read_bytes(&full_path)?;
+            let sets = serde_json::from_slice::<Vec<GradientSet>>(&bytes).map_err(|e| {
+                Error::Parse(format!(
+                    "Failed to parse gradient sets from {}: {}",
+                    path, e
+                ))
+            })?;
+            for set in sets {
+                if let Some(id) = &set.id {
+                    map.insert(id.clone(), set);
                 }
             }
-            map
+            Ok(map)
         };
 
         Ok(Self {
-            faces: load_file("Cosmetics/CharacterCreator/Faces.json"),
-            eyes: load_file("Cosmetics/CharacterCreator/Eyes.json"),
-            eyebrows: load_file("Cosmetics/CharacterCreator/Eyebrows.json"),
-            mouths: load_file("Cosmetics/CharacterCreator/Mouths.json"),
-            ears: load_file("Cosmetics/CharacterCreator/Ears.json"),
-            haircuts: load_file("Cosmetics/CharacterCreator/Haircuts.json"),
-            facial_hair: load_file("Cosmetics/CharacterCreator/FacialHair.json"),
-            underwear: load_file("Cosmetics/CharacterCreator/Underwear.json"),
-            face_accessories: load_file("Cosmetics/CharacterCreator/FaceAccessory.json"),
-            capes: load_file("Cosmetics/CharacterCreator/Capes.json"),
-            ear_accessories: load_file("Cosmetics/CharacterCreator/EarAccessory.json"),
-            gloves: load_file("Cosmetics/CharacterCreator/Gloves.json"),
-            head_accessories: load_file("Cosmetics/CharacterCreator/HeadAccessory.json"),
-            gradient_sets: load_gradient_sets("Cosmetics/CharacterCreator/GradientSets.json"),
-            overpants: load_file("Cosmetics/CharacterCreator/Overpants.json"),
-            overtops: load_file("Cosmetics/CharacterCreator/Overtops.json"),
-            pants: load_file("Cosmetics/CharacterCreator/Pants.json"),
-            shoes: load_file("Cosmetics/CharacterCreator/Shoes.json"),
-            undertops: load_file("Cosmetics/CharacterCreator/Undertops.json"),
+            faces: load_file("Cosmetics/CharacterCreator/Faces.json")?,
+            eyes: load_file("Cosmetics/CharacterCreator/Eyes.json")?,
+            eyebrows: load_file("Cosmetics/CharacterCreator/Eyebrows.json")?,
+            mouths: load_file("Cosmetics/CharacterCreator/Mouths.json")?,
+            ears: load_file("Cosmetics/CharacterCreator/Ears.json")?,
+            haircuts: load_file("Cosmetics/CharacterCreator/Haircuts.json")?,
+            facial_hair: load_file("Cosmetics/CharacterCreator/FacialHair.json")?,
+            underwear: load_file("Cosmetics/CharacterCreator/Underwear.json")?,
+            face_accessories: load_file("Cosmetics/CharacterCreator/FaceAccessory.json")?,
+            capes: load_file("Cosmetics/CharacterCreator/Capes.json")?,
+            ear_accessories: load_file("Cosmetics/CharacterCreator/EarAccessory.json")?,
+            gloves: load_file("Cosmetics/CharacterCreator/Gloves.json")?,
+            head_accessories: load_file("Cosmetics/CharacterCreator/HeadAccessory.json")?,
+            gradient_sets: load_gradient_sets("Cosmetics/CharacterCreator/GradientSets.json")?,
+            overpants: load_file("Cosmetics/CharacterCreator/Overpants.json")?,
+            overtops: load_file("Cosmetics/CharacterCreator/Overtops.json")?,
+            pants: load_file("Cosmetics/CharacterCreator/Pants.json")?,
+            shoes: load_file("Cosmetics/CharacterCreator/Shoes.json")?,
+            undertops: load_file("Cosmetics/CharacterCreator/Undertops.json")?,
         })
     }
 

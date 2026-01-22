@@ -65,6 +65,10 @@ impl SkinConfig {
         Self::from_str(&content)
     }
 
+    pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        serde_json::from_slice(data).map_err(|e| Error::Parse(e.to_string()))
+    }
+
     /// Parse skin configuration from a JSON string
     pub fn from_str(json: &str) -> Result<Self> {
         serde_json::from_str(json).map_err(|e| Error::Parse(e.to_string()))

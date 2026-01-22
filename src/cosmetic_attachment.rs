@@ -1,9 +1,9 @@
-use crate::{cosmetics, geometry, models, renderer, scene, skin, texture};
+use crate::{cosmetics, geometry, models, renderer, scene, texture};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::log_debug;
+use crate::asset_provider::AssetProvider;
 
 /// Extended face that includes node name for tint mapping and specific texture/tint
 pub type TintedFace = renderer::RenderableFace;
@@ -90,6 +90,7 @@ pub fn load_and_attach_cosmetic(
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
+    provider: &dyn AssetProvider,
 ) {
     if let Some(def) = registry.get(cosmetic_id) {
         let model_path_str = match &def.model {
@@ -103,53 +104,61 @@ pub fn load_and_attach_cosmetic(
 
         let model_path = Path::new("assets/Common").join(model_path_str);
 
-        if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
-            let texture_path = Path::new("assets/Common").join(texture_path_str);
-            let texture = texture::Texture::from_file(&texture_path)
-                .ok()
-                .map(Arc::new);
+        match provider
+            .read_bytes(&model_path)
+            .and_then(|bytes| models::parse_blockymodel_from_bytes(&bytes))
+        {
+            Ok(model) => {
+                let texture_path = Path::new("assets/Common").join(texture_path_str);
+                let texture = provider
+                    .read_bytes(&texture_path)
+                    .and_then(|bytes| texture::Texture::from_bytes(&bytes))
+                    .ok()
+                    .map(Arc::new);
 
-            let tint = match def.gradient_set.as_deref() {
-                Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
-                Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
-                Some("Eyes_Gradient") => tint_config.eyes.as_ref().map(|t| Arc::new(t.clone())),
-                Some(_set_id) => {
-                    // Try to find a default tint for this set?
-                    // Usually this function (`load_and_attach_cosmetic`) is for simple attachments without color params.
-                    // So we probably don't have a specific color to look up.
-                    // But if it needs a tint from a set, we might default to something?
-                    // For now, let's keep the None behavior unless we want to default to "Black" or similar.
-                    None
-                }
-                _ => None,
-            };
+                let tint = match def.gradient_set.as_deref() {
+                    Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
+                    Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
+                    Some("Eyes_Gradient") => tint_config.eyes.as_ref().map(|t| Arc::new(t.clone())),
+                    Some(_set_id) => {
+                        // Try to find a default tint for this set?
+                        // Usually this function (`load_and_attach_cosmetic`) is for simple attachments without color params.
+                        // So we probably don't have a specific color to look up.
+                        // But if it needs a tint from a set, we might default to something?
+                        // For now, let's keep the None behavior unless we want to default to "Black" or similar.
+                        None
+                    }
+                    _ => None,
+                };
 
-            for root_node in &model.nodes {
-                if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
-                    let anchor_offset = if let Some(ref s) = anchor_node.shape {
-                        glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
-                    } else {
-                        glam::Vec3::ZERO
-                    };
-                    let initial_parent_transform =
-                        anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
+                for root_node in &model.nodes {
+                    if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
+                        let anchor_offset = if let Some(ref s) = anchor_node.shape {
+                            glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                        } else {
+                            glam::Vec3::ZERO
+                        };
+                        let initial_parent_transform =
+                            anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
 
-                    process_children(
-                        &root_node.children,
-                        initial_parent_transform,
-                        faces,
-                        shapes,
-                        &texture,
-                        &tint,
-                        tint_config,
-                        true,                    // check_tint_config
-                        def.id.contains("Face"), // is_face
-                        scene,
-                    );
+                        process_children(
+                            &root_node.children,
+                            initial_parent_transform,
+                            faces,
+                            shapes,
+                            &texture,
+                            &tint,
+                            tint_config,
+                            true,                    // check_tint_config
+                            def.id.contains("Face"), // is_face
+                            scene,
+                        );
+                    }
                 }
             }
-        } else {
-            eprintln!("  Failed to load model: {:?}", model_path);
+            Err(err) => {
+                eprintln!("  Failed to load model: {:?} - {}", model_path, err);
+            }
         }
     } else {
         eprintln!("Cosmetic ID {} not found in registry", cosmetic_id);
@@ -165,6 +174,7 @@ pub fn attach_variant(
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
+    provider: &dyn AssetProvider,
 ) {
     if let Some(variants) = &def.variants {
         if let Some(variant) = variants.get(variant_id) {
@@ -184,11 +194,11 @@ pub fn attach_variant(
                 faces,
                 shapes,
                 tint_config,
+                provider,
             );
         }
     }
 }
-
 
 fn process_children(
     children: &[models::Node],
@@ -319,6 +329,7 @@ pub fn attach_cosmetic(
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
+    provider: &dyn AssetProvider,
 ) {
     let parts: Vec<&str> = id_full.split('.').collect();
     let cosmetic_id = parts[0];
@@ -353,102 +364,127 @@ pub fn attach_cosmetic(
 
         if let Some(model_path_str) = model_path_opt {
             let model_path = Path::new("assets/Common").join(model_path_str);
-            if let Ok(model) = models::parse_blockymodel_from_file(&model_path) {
-                // 4. Load Texture
-                let texture = if let Some(tex_path_str) = texture_path_opt {
-                    let tex_path = Path::new("assets/Common").join(tex_path_str);
-                    match texture::Texture::from_file(&tex_path) {
-                        Ok(tex) => Some(Arc::new(tex)),
-                        Err(e) => {
-                            eprintln!("  Failed to load cosmetic texture: {:?} - {}", tex_path, e);
-                            None
-                        }
-                    }
-                } else {
-                    None
-                };
+            match provider
+                .read_bytes(&model_path)
+                .and_then(|bytes| models::parse_blockymodel_from_bytes(&bytes))
+            {
+                Ok(model) => {
+                    // 4. Load Texture
+                    let texture = if let Some(tex_path_str) = texture_path_opt {
+                        let tex_path = Path::new("assets/Common").join(tex_path_str);
+                        provider
+                            .read_bytes(&tex_path)
+                            .and_then(|bytes| texture::Texture::from_bytes(&bytes))
+                            .map(Arc::new)
+                            .map(Some)
+                            .unwrap_or_else(|e| {
+                                eprintln!(
+                                    "  Failed to load cosmetic texture: {:?} - {}",
+                                    tex_path, e
+                                );
+                                None
+                            })
+                    } else {
+                        None
+                    };
 
-                let tint = if let Some(_colors) = texture_base_colors {
-                    None
-                } else {
-                    // Check Gradient Set
-                    match def.gradient_set.as_deref() {
-                        Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
-                        Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
-                        Some("Eyes_Gradient") => {
-                            tint_config.eyes.as_ref().map(|t| Arc::new(t.clone()))
-                        }
-                        Some(other_gradient) => {
-                            // Try to load dynamic gradient if color is known
-                            if let Some(color) = color_id {
-                                // CHANGED: Use registry lookup first
-                                if let Some(set) = gradient_sets.get(other_gradient) {
-                                    if let Some(grad_def) = set.gradients.get(color) {
-                                        if let Some(texture_path_str) = &grad_def.texture {
-                                            let gradient_path = if texture_path_str
-                                                .starts_with("TintGradients")
-                                            {
-                                                Path::new("assets/Common").join(texture_path_str)
+                    let tint = if let Some(_colors) = texture_base_colors {
+                        None
+                    } else {
+                        // Check Gradient Set
+                        match def.gradient_set.as_deref() {
+                            Some("Skin") => Some(Arc::new(tint_config.skin.clone())),
+                            Some("Hair") => tint_config.hair.as_ref().map(|t| Arc::new(t.clone())),
+                            Some("Eyes_Gradient") => {
+                                tint_config.eyes.as_ref().map(|t| Arc::new(t.clone()))
+                            }
+                            Some(other_gradient) => {
+                                // Try to load dynamic gradient if color is known
+                                if let Some(color) = color_id {
+                                    // CHANGED: Use registry lookup first
+                                    if let Some(set) = gradient_sets.get(other_gradient) {
+                                        if let Some(grad_def) = set.gradients.get(color) {
+                                            if let Some(texture_path_str) = &grad_def.texture {
+                                                let gradient_path = if texture_path_str
+                                                    .starts_with("TintGradients")
+                                                {
+                                                    Path::new("assets/Common")
+                                                        .join(texture_path_str)
+                                                } else {
+                                                    Path::new("assets/Common/TintGradients")
+                                                        .join(texture_path_str)
+                                                };
+
+                                                let gradient = provider
+                                                    .read_bytes(&gradient_path)
+                                                    .and_then(|bytes| {
+                                                        texture::TintGradient::from_bytes(&bytes)
+                                                    })
+                                                    .ok()
+                                                    .map(Arc::new);
+                                                gradient
                                             } else {
-                                                Path::new("assets/Common/TintGradients")
-                                                    .join(texture_path_str)
-                                            };
-
-                                            let gradient = texture::TintGradient::from_file(&gradient_path)
-                                                .ok()
-                                                .map(Arc::new);
-                                            gradient
+                                                None
+                                            }
                                         } else {
                                             None
                                         }
                                     } else {
-                                        None
+                                        // Fallback to old behavior
+                                        let gradient_path =
+                                            Path::new("assets/Common/TintGradients")
+                                                .join(other_gradient)
+                                                .join(format!("{}.png", color));
+                                        provider
+                                            .read_bytes(&gradient_path)
+                                            .and_then(|bytes| {
+                                                texture::TintGradient::from_bytes(&bytes)
+                                            })
+                                            .ok()
+                                            .map(Arc::new)
                                     }
                                 } else {
-                                    // Fallback to old behavior
-                                    let gradient_path = Path::new("assets/Common/TintGradients")
-                                        .join(other_gradient)
-                                        .join(format!("{}.png", color));
-                                    texture::TintGradient::from_file(&gradient_path)
-                                        .ok()
-                                        .map(Arc::new)
+                                    // Fallback: try "Black" or similar if needed, or just None
+                                    None
                                 }
-                            } else {
-                                // Fallback: try "Black" or similar if needed, or just None
-                                None
                             }
+                            None => None,
                         }
-                        None => None,
-                    }
-                };
+                    };
 
-                // 6. Attach
-                for root_node in &model.nodes {
-                    if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name) {
-                        let anchor_offset = if let Some(ref s) = anchor_node.shape {
-                            glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
-                        } else {
-                            glam::Vec3::ZERO
-                        };
-                        let initial_parent_transform =
-                            anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
+                    // 6. Attach
+                    for root_node in &model.nodes {
+                        if let Some(anchor_node) = find_node_by_name(&scene.nodes, &root_node.name)
+                        {
+                            let anchor_offset = if let Some(ref s) = anchor_node.shape {
+                                glam::Vec3::new(s.offset.x, s.offset.y, s.offset.z)
+                            } else {
+                                glam::Vec3::ZERO
+                            };
+                            let initial_parent_transform =
+                                anchor_node.transform * glam::Mat4::from_translation(anchor_offset);
 
-                        process_children(
-                            &root_node.children,
-                            initial_parent_transform,
-                            faces,
-                            shapes,
-                            &texture,
-                            &tint,
-                            tint_config,
-                            false, // check_tint_config (false for attachments)
-                            false, // is_face (attachments are not face parts usually)
-                            scene,
-                        );
+                            process_children(
+                                &root_node.children,
+                                initial_parent_transform,
+                                faces,
+                                shapes,
+                                &texture,
+                                &tint,
+                                tint_config,
+                                false, // check_tint_config (false for attachments)
+                                false, // is_face (attachments are not face parts usually)
+                                scene,
+                            );
+                        }
                     }
                 }
-            } else {
-                eprintln!("  Failed to load cosmetic model: {:?}", model_path);
+                Err(err) => {
+                    eprintln!(
+                        "  Failed to load cosmetic model: {:?} - {}",
+                        model_path, err
+                    );
+                }
             }
         }
     }
@@ -537,6 +573,7 @@ pub fn attach_face_accessory(
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
+    provider: &dyn AssetProvider,
 ) {
     attach_cosmetic(
         id_full,
@@ -546,6 +583,7 @@ pub fn attach_face_accessory(
         faces,
         shapes,
         tint_config,
+        provider,
     );
 }
 
@@ -557,6 +595,7 @@ pub fn attach_cape(
     faces: &mut Vec<TintedFace>,
     shapes: &mut Vec<models::Shape>,
     tint_config: &renderer::TintConfig,
+    provider: &dyn AssetProvider,
 ) {
     attach_cosmetic(
         id_full,
@@ -566,6 +605,7 @@ pub fn attach_cape(
         faces,
         shapes,
         tint_config,
+        provider,
     );
 }
 

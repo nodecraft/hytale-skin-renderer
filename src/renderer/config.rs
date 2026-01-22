@@ -1,3 +1,4 @@
+use crate::asset_provider::{AssetProvider, FsAssetProvider};
 use crate::skin::ResolvedTints;
 use crate::texture::TintGradient;
 use glam::Vec3;
@@ -115,24 +116,42 @@ impl TintConfig {
     /// Apply optional tints from ResolvedTints to this config
     /// This programmatically loads and assigns tints for eyes, hair, underwear, etc.
     pub fn apply_resolved_tints(&mut self, resolved: &ResolvedTints) {
-        // Helper function to load an optional tint from a path
-        fn apply_optional_tint(path: &Option<PathBuf>, target: &mut Option<TintGradient>) {
+        let provider = FsAssetProvider;
+        self.apply_resolved_tints_with_provider(resolved, &provider);
+    }
+
+    pub fn apply_resolved_tints_with_provider(
+        &mut self,
+        resolved: &ResolvedTints,
+        provider: &dyn AssetProvider,
+    ) {
+        fn apply_optional_tint(
+            path: &Option<PathBuf>,
+            target: &mut Option<TintGradient>,
+            provider: &dyn AssetProvider,
+        ) {
             if let Some(ref path) = path {
-                *target = TintGradient::from_file(path).ok();
+                if let Ok(bytes) = provider.read_bytes(path) {
+                    *target = TintGradient::from_bytes(&bytes).ok();
+                }
             }
         }
 
-        apply_optional_tint(&resolved.eye_color, &mut self.eyes);
-        apply_optional_tint(&resolved.hair_color, &mut self.hair);
-        apply_optional_tint(&resolved.underwear_color, &mut self.underwear);
-        apply_optional_tint(&resolved.cape_color, &mut self.cape);
-        apply_optional_tint(&resolved.gloves_color, &mut self.gloves);
-        apply_optional_tint(&resolved.head_accessory_color, &mut self.head_accessories);
-        apply_optional_tint(&resolved.overpants_color, &mut self.overpants);
-        apply_optional_tint(&resolved.overtop_color, &mut self.overtop);
-        apply_optional_tint(&resolved.pants_color, &mut self.pants);
-        apply_optional_tint(&resolved.shoes_color, &mut self.shoes);
-        apply_optional_tint(&resolved.undertop_color, &mut self.undertop);
+        apply_optional_tint(&resolved.eye_color, &mut self.eyes, provider);
+        apply_optional_tint(&resolved.hair_color, &mut self.hair, provider);
+        apply_optional_tint(&resolved.underwear_color, &mut self.underwear, provider);
+        apply_optional_tint(&resolved.cape_color, &mut self.cape, provider);
+        apply_optional_tint(&resolved.gloves_color, &mut self.gloves, provider);
+        apply_optional_tint(
+            &resolved.head_accessory_color,
+            &mut self.head_accessories,
+            provider,
+        );
+        apply_optional_tint(&resolved.overpants_color, &mut self.overpants, provider);
+        apply_optional_tint(&resolved.overtop_color, &mut self.overtop, provider);
+        apply_optional_tint(&resolved.pants_color, &mut self.pants, provider);
+        apply_optional_tint(&resolved.shoes_color, &mut self.shoes, provider);
+        apply_optional_tint(&resolved.undertop_color, &mut self.undertop, provider);
     }
 }
 
