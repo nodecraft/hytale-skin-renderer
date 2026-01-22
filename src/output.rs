@@ -3,7 +3,7 @@
 use crate::error::{Error, Result};
 use image::{codecs::gif::GifEncoder, Frame, ImageFormat, RgbaImage};
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,6 +40,25 @@ pub fn create_image_buffer(width: u32, height: u32) -> RgbaImage {
 /// Result indicating success or failure
 pub fn export_gif(frames: &[RgbaImage], path: &Path, frame_delay_ms: u16) -> Result<()> {
     export_gif_owned(frames.to_vec(), path, frame_delay_ms)
+}
+
+/// Export a sequence of RGBA images as an animated GIF using ffmpeg.
+///
+/// This requires `ffmpeg` to be available on PATH.
+pub fn export_gif_auto(
+    frames: Vec<RgbaImage>,
+    path: &Path,
+    frame_delay_ms: u16,
+    encode_workers: u32,
+) -> Result<()> {
+    if !is_ffmpeg_available() {
+        return Err(Error::Parse(
+            "ffmpeg not found on PATH (required for GIF encoding)".to_string(),
+        ));
+    }
+
+    let fps = (1000 / frame_delay_ms as u32).max(1);
+    export_gif_ffmpeg(frames, path, fps, encode_workers)
 }
 
 /// Export a sequence of RGBA images as an animated GIF without cloning frames
@@ -79,15 +98,28 @@ pub fn export_gif_owned(frames: Vec<RgbaImage>, path: &Path, frame_delay_ms: u16
 ///
 /// This requires `ffmpeg` to be available on PATH.
 pub fn export_webm(frames: Vec<RgbaImage>, path: &Path, fps: u32) -> Result<()> {
+    export_webm_with_threads(frames, path, fps, 0)
+}
+
+/// Export a sequence of RGBA images as a WebM animation with encoder threading.
+///
+/// This requires `ffmpeg` to be available on PATH.
+pub fn export_webm_with_threads(
+    frames: Vec<RgbaImage>,
+    path: &Path,
+    fps: u32,
+    encode_workers: u32,
+) -> Result<()> {
+    if !is_ffmpeg_available() {
+        return Err(Error::Parse(
+            "ffmpeg not found on PATH (required for WebM encoding)".to_string(),
+        ));
+    }
     if frames.is_empty() {
         return Err(Error::Parse("No frames provided for WebM".to_string()));
     }
 
-    let output_path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().map_err(Error::Io)?.join(path)
-    };
+    let output_path = resolve_output_path(path)?;
 
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -106,12 +138,15 @@ pub fn export_webm(frames: Vec<RgbaImage>, path: &Path, fps: u32) -> Result<()> 
     }
 
     let fps = fps.max(1);
-    let output = Command::new("ffmpeg")
+    let mut command = Command::new("ffmpeg");
+    command
         .arg("-y")
         .arg("-framerate")
         .arg(fps.to_string())
         .arg("-i")
         .arg("frame_%04d.png")
+        .arg("-row-mt")
+        .arg("1")
         .arg("-c:v")
         .arg("libvpx-vp9")
         .arg("-pix_fmt")
@@ -122,9 +157,13 @@ pub fn export_webm(frames: Vec<RgbaImage>, path: &Path, fps: u32) -> Result<()> 
         .arg("32")
         .arg("-an")
         .arg(&output_path)
-        .current_dir(&temp_dir)
-        .output()
-        .map_err(|e| Error::Io(e))?;
+        .current_dir(&temp_dir);
+
+    if encode_workers > 0 {
+        command.arg("-threads").arg(encode_workers.to_string());
+    }
+
+    let output = command.output().map_err(|e| Error::Io(e))?;
 
     let cleanup_result = cleanup();
 
@@ -141,6 +180,121 @@ pub fn export_webm(frames: Vec<RgbaImage>, path: &Path, fps: u32) -> Result<()> 
 
     cleanup_result?;
     Ok(())
+}
+
+fn export_gif_ffmpeg(
+    frames: Vec<RgbaImage>,
+    path: &Path,
+    fps: u32,
+    encode_workers: u32,
+) -> Result<()> {
+    if frames.is_empty() {
+        return Err(Error::Parse("No frames provided for GIF".to_string()));
+    }
+
+    let output_path = resolve_output_path(path)?;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| Error::Parse(format!("Failed to generate timestamp: {}", e)))?
+        .as_nanos();
+    let temp_dir = std::env::temp_dir().join(format!("hytale_gif_{}", timestamp));
+    std::fs::create_dir_all(&temp_dir).map_err(Error::Io)?;
+
+    let cleanup = || std::fs::remove_dir_all(&temp_dir).map_err(Error::Io);
+
+    for (index, frame) in frames.into_iter().enumerate() {
+        let frame_path = temp_dir.join(format!("frame_{:04}.png", index));
+        frame
+            .save_with_format(&frame_path, ImageFormat::Png)
+            .map_err(Error::Image)?;
+    }
+
+    let fps = fps.max(1);
+    let mut palette_command = Command::new("ffmpeg");
+    palette_command
+        .arg("-y")
+        .arg("-framerate")
+        .arg(fps.to_string())
+        .arg("-i")
+        .arg("frame_%04d.png")
+        .arg("-vf")
+        .arg("palettegen=stats_mode=diff")
+        .arg("palette.png")
+        .current_dir(&temp_dir);
+
+    if encode_workers > 0 {
+        palette_command
+            .arg("-threads")
+            .arg(encode_workers.to_string());
+    }
+
+    let palette_output = palette_command.output().map_err(Error::Io)?;
+    if !palette_output.status.success() {
+        let stderr = String::from_utf8_lossy(&palette_output.stderr);
+        let stderr = stderr.trim();
+        let message = if stderr.is_empty() {
+            "ffmpeg failed to generate GIF palette".to_string()
+        } else {
+            format!("ffmpeg failed to generate GIF palette: {}", stderr)
+        };
+        let _ = cleanup();
+        return Err(Error::Parse(message));
+    }
+
+    let mut gif_command = Command::new("ffmpeg");
+    gif_command
+        .arg("-y")
+        .arg("-framerate")
+        .arg(fps.to_string())
+        .arg("-i")
+        .arg("frame_%04d.png")
+        .arg("-i")
+        .arg("palette.png")
+        .arg("-lavfi")
+        .arg("paletteuse=dither=bayer:bayer_scale=5")
+        .arg("-loop")
+        .arg("0")
+        .arg(&output_path)
+        .current_dir(&temp_dir);
+
+    if encode_workers > 0 {
+        gif_command.arg("-threads").arg(encode_workers.to_string());
+    }
+
+    let gif_output = gif_command.output().map_err(Error::Io)?;
+    let cleanup_result = cleanup();
+
+    if !gif_output.status.success() {
+        let stderr = String::from_utf8_lossy(&gif_output.stderr);
+        let stderr = stderr.trim();
+        let message = if stderr.is_empty() {
+            "ffmpeg failed to encode GIF".to_string()
+        } else {
+            format!("ffmpeg failed to encode GIF: {}", stderr)
+        };
+        return Err(Error::Parse(message));
+    }
+
+    cleanup_result?;
+    Ok(())
+}
+
+fn is_ffmpeg_available() -> bool {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+fn resolve_output_path(path: &Path) -> Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map_err(Error::Io)
+            .map(|dir| dir.join(path))
+    }
 }
 
 #[cfg(test)]

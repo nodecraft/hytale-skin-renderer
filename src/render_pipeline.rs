@@ -109,25 +109,16 @@ impl BodyRenderer {
         let skin_bytes = self.asset_provider.read_bytes(skin_config_path)?;
         let skin_config = skin::SkinConfig::from_bytes(&skin_bytes)
             .map_err(|e| crate::Error::Parse(e.to_string()))?; // Simplification
+        self.apply_skin_config(skin_config, tint_base_path)?;
+        Ok(self)
+    }
 
-        let tints =
-            skin::ResolvedTints::from_skin_config(&skin_config, tint_base_path, &self.registry);
-
-        let skin_tint_bytes = self.asset_provider.read_bytes(&tints.skin_tone)?;
-        let skin_tint = texture::TintGradient::from_bytes(&skin_tint_bytes)?;
-        self.tint_config = renderer::TintConfig::with_skin(skin_tint);
-        self.tint_config
-            .apply_resolved_tints_with_provider(&tints, self.asset_provider.as_ref());
-
-        self.skin_config = Some(skin_config);
-        let skin_config = self.skin_config.clone();
-        self.reset_render_state();
-        if let Some(config) = skin_config {
-            // Attach all cosmetics based on skin config
-            self.attach_base_body();
-            self.attach_from_skin_config(&config);
-        }
-
+    pub fn with_skin_config_data(
+        mut self,
+        skin_config: skin::SkinConfig,
+        tint_base_path: &Path,
+    ) -> crate::Result<Self> {
+        self.apply_skin_config(skin_config, tint_base_path)?;
         Ok(self)
     }
 
@@ -154,6 +145,31 @@ impl BodyRenderer {
             self.attach_base_body();
             self.attach_from_skin_config(&config);
         }
+        Ok(())
+    }
+
+    fn apply_skin_config(
+        &mut self,
+        skin_config: skin::SkinConfig,
+        tint_base_path: &Path,
+    ) -> crate::Result<()> {
+        let tints =
+            skin::ResolvedTints::from_skin_config(&skin_config, tint_base_path, &self.registry);
+
+        let skin_tint_bytes = self.asset_provider.read_bytes(&tints.skin_tone)?;
+        let skin_tint = texture::TintGradient::from_bytes(&skin_tint_bytes)?;
+        self.tint_config = renderer::TintConfig::with_skin(skin_tint);
+        self.tint_config
+            .apply_resolved_tints_with_provider(&tints, self.asset_provider.as_ref());
+
+        self.skin_config = Some(skin_config);
+        let skin_config = self.skin_config.clone();
+        self.reset_render_state();
+        if let Some(config) = skin_config {
+            self.attach_base_body();
+            self.attach_from_skin_config(&config);
+        }
+
         Ok(())
     }
 

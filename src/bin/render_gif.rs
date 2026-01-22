@@ -10,7 +10,7 @@
 use clap::{Parser, ValueEnum};
 use hytale_skin_renderer::*;
 use image::imageops::FilterType;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
     mpsc, Arc,
@@ -38,9 +38,32 @@ struct Args {
     )]
     animation: String,
 
-    /// Number of animation cycles to render
-    #[arg(short, long, default_value_t = 1)]
-    cycles: u32,
+    /// Path to skin configuration JSON
+    #[arg(long, default_value = "skin.json")]
+    skin_config: String,
+
+    /// Player username or UUID to fetch skin from PlayerDB
+    #[arg(long)]
+    skin: Option<String>,
+
+    /// Path to tint gradients folder
+    #[arg(long, default_value = "assets/Common/TintGradients")]
+    tint_gradients: String,
+
+    /// Path to haircut fallbacks JSON
+    #[arg(
+        long,
+        default_value = "assets/Cosmetics/CharacterCreator/HaircutFallbacks.json"
+    )]
+    fallbacks: String,
+
+    /// Path to base texture file
+    #[arg(
+        short,
+        long,
+        default_value = "assets/Common/Characters/Player_Textures/Player_Greyscale.png"
+    )]
+    texture: String,
 
     /// Output GIF file path
     #[arg(short, long, default_value = "animation.gif")]
@@ -66,6 +89,14 @@ struct Args {
     #[arg(long, default_value_t = 0)]
     workers: usize,
 
+    /// Number of encoder threads (0 = ffmpeg default)
+    #[arg(long, default_value_t = 0)]
+    encode_workers: u32,
+
+    /// Number of animation cycles to render
+    #[arg(short, long, default_value_t = 1)]
+    cycles: u32,
+
     /// Camera preset to use for rendering
     #[arg(long, value_enum, default_value = "legacy")]
     camera: CameraPreset,
@@ -73,10 +104,6 @@ struct Args {
     /// Use debug colors instead of textures
     #[arg(long)]
     debug_colors: bool,
-
-    /// Path to texture file (optional, uses default if not specified)
-    #[arg(short, long)]
-    texture: Option<String>,
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -90,108 +117,6 @@ enum CameraPreset {
     Headshot,
     IsometricHead,
     PlayerBust,
-}
-
-fn find_node_by_name<'a>(
-    nodes: &'a [scene::SceneNode],
-    name: &str,
-) -> Option<&'a scene::SceneNode> {
-    for node in nodes {
-        if node.name == name {
-            return Some(node);
-        }
-        if let Some(found) = find_node_by_name(&node.children, name) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn collect_all_shapes_from_node(
-    node: &scene::SceneNode,
-    faces: &mut Vec<renderer::RenderableFace>,
-    shapes: &mut Vec<models::Shape>,
-    texture_size: Option<(u32, u32)>,
-) {
-    if let Some(ref shape) = node.shape {
-        if shape.visible {
-            let geom = geometry::generate_geometry(shape, node.transform);
-            for face in geom {
-                faces.push(renderer::RenderableFace {
-                    face,
-                    transform: node.transform,
-                    shape: Some(shape.clone()),
-                    node_name: Some(node.name.clone()),
-                    texture: None,
-                    tint: None,
-                });
-            }
-            shapes.push(shape.clone());
-        }
-    }
-
-    for child in &node.children {
-        collect_all_shapes_from_node(child, faces, shapes, texture_size);
-    }
-}
-
-fn collect_body_parts(
-    scene: &scene::SceneGraph,
-    texture_size: Option<(u32, u32)>,
-) -> Vec<renderer::RenderableFace> {
-    let mut faces = Vec::new();
-    let mut shapes = Vec::new();
-
-    let add_single_shape = |node: &scene::SceneNode,
-                            faces: &mut Vec<renderer::RenderableFace>,
-                            shapes: &mut Vec<models::Shape>| {
-        if let Some(ref shape) = node.shape {
-            if shape.visible {
-                let geom = geometry::generate_geometry(shape, node.transform);
-                for face in geom {
-                    faces.push(renderer::RenderableFace {
-                        face,
-                        transform: node.transform,
-                        shape: Some(shape.clone()),
-                        node_name: Some(node.name.clone()),
-                        texture: None,
-                        tint: None,
-                    });
-                }
-                shapes.push(shape.clone());
-            }
-        }
-    };
-
-    // Torso parts
-    for name in ["Pelvis", "Belly", "Chest"] {
-        if let Some(node) = find_node_by_name(&scene.nodes, name) {
-            add_single_shape(node, &mut faces, &mut shapes);
-        }
-    }
-
-    // Limbs (recursive)
-    for name in ["R-Thigh", "L-Thigh", "R-Arm", "L-Arm"] {
-        if let Some(node) = find_node_by_name(&scene.nodes, name) {
-            collect_all_shapes_from_node(node, &mut faces, &mut shapes, texture_size);
-        }
-    }
-
-    // Head parts
-    for name in ["Head", "Neck"] {
-        if let Some(node) = find_node_by_name(&scene.nodes, name) {
-            add_single_shape(node, &mut faces, &mut shapes);
-        }
-    }
-
-    // Eyelids
-    for name in ["L-Eyelid", "R-Eyelid", "L-Eyelid-Bot", "R-Eyelid-Bot"] {
-        if let Some(node) = find_node_by_name(&scene.nodes, name) {
-            add_single_shape(node, &mut faces, &mut shapes);
-        }
-    }
-
-    faces
 }
 
 fn build_camera(preset: CameraPreset) -> camera::Camera {
@@ -224,72 +149,49 @@ fn resolve_workers(requested: usize) -> usize {
     }
 }
 
-fn main() {
+fn main() -> Result<()> {
     let args = Args::parse();
+    let assets_dir = PathBuf::from("assets");
+
+    let model_path = PathBuf::from(&args.model);
+    let anim_path = PathBuf::from(&args.animation);
+    let skin_config_path = PathBuf::from(&args.skin_config);
+    let tint_gradients_path = PathBuf::from(&args.tint_gradients);
+    let fallbacks_path = PathBuf::from(&args.fallbacks);
+    let player_texture_path = PathBuf::from(&args.texture);
+    let output_path = PathBuf::from(&args.output);
 
     log_info!("=== Hytale GIF Renderer ===");
     log_info!("");
 
-    // Load model
-    log_info!("Loading model: {}", args.model);
-    let model = match models::parse_blockymodel_from_file(Path::new(&args.model)) {
-        Ok(m) => m,
-        Err(e) => {
-            log_error!("Error loading model: {}", e);
-            std::process::exit(1);
-        }
-    };
+    log_info!("Loading cosmetic registry...");
+    let registry = Arc::new(cosmetics::CosmeticRegistry::load_from_assets(&assets_dir)?);
 
-    // Load animation
-    log_info!("Loading animation: {}", args.animation);
-    let anim = match models::parse_blockyanim_from_file(Path::new(&args.animation)) {
-        Ok(a) => a,
-        Err(e) => {
-            log_error!("Error loading animation: {}", e);
-            std::process::exit(1);
-        }
-    };
+    let image = image::open(&player_texture_path)
+        .map_err(|e| Error::Parse(format!("Failed to load texture: {}", e)))?;
+    let texture_dimensions = texture::Texture::from_image(image).dimensions();
 
-    // Load texture
-    let texture = if let Some(tex_path) = &args.texture {
-        match texture::Texture::from_file(Path::new(tex_path)) {
-            Ok(tex) => {
-                log_info!("Loaded texture: {}", tex_path);
-                tex
-            }
-            Err(e) => {
-                log_error!("Error loading texture: {}", e);
-                std::process::exit(1);
-            }
-        }
+    log_info!("Loading animation metadata...");
+    let animation =
+        models::parse_blockyanim_from_file(&anim_path).map_err(|e| Error::Parse(e.to_string()))?;
+
+    let skin_override = if let Some(player_id) = &args.skin {
+        log_info!("Fetching skin from PlayerDB for {}...", player_id);
+        Some(playerdb::fetch_skin_config(player_id)?)
     } else {
-        // Try default texture
-        if let Ok(tex) = texture::Texture::from_file(Path::new(
-            "assets/Common/Characters/Player_Textures/Player_Greyscale.png",
-        )) {
-            log_info!("Loaded default texture");
-            tex
-        } else {
-            log_info!("Using white fallback texture");
-            let img = image::RgbaImage::from_pixel(256, 256, image::Rgba([255, 255, 255, 255]));
-            texture::Texture::from_image(image::DynamicImage::ImageRgba8(img))
-        }
+        None
     };
 
-    // Camera setup
-    let camera = build_camera(args.camera.clone());
+    let camera = Arc::new(build_camera(args.camera.clone()));
 
-    // Calculate frames to render
-    let anim_duration = anim.duration.max(1);
-    let cycles = args.cycles.max(1);
-    let total_anim_frames = anim_duration * cycles;
-
-    // Calculate frame skip to achieve target FPS
-    // Hytale animations are 60 FPS, so skip frames to get target FPS
     let source_fps = 60u32;
     let fps = args.fps.max(1);
     let frame_skip = (source_fps / fps).max(1);
     let frame_delay_ms = (1000 / fps).max(1) as u16;
+    let output_size = args.size;
+    let animation_duration = animation.duration.max(1);
+    let cycles = args.cycles.max(1);
+    let total_anim_frames = animation_duration * cycles;
     let length_seconds = args.length_seconds.unwrap_or(0.0).max(0.0);
     let (total_output_frames, uses_length_override) = if length_seconds > 0.0 {
         let total_frames = (length_seconds * fps as f32).round().max(1.0) as u32;
@@ -299,111 +201,172 @@ fn main() {
         (total_frames.max(1), false)
     };
 
-    log_info!("");
-    log_info!("Animation settings:");
-    log_info!("  Duration: {} frames per cycle", anim_duration);
-    log_info!("  Target FPS: {} (frame skip: {})", fps, frame_skip);
-    if uses_length_override {
-        log_info!("  Output length: {:.2}s", length_seconds);
-    } else {
-        log_info!("  Cycles: {}", cycles);
-        log_info!("  Total frames: {}", total_anim_frames);
-    }
-    let output_size = args.size;
-    let debug_colors = args.debug_colors;
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
     let worker_count = resolve_workers(args.workers);
-    log_info!("  Frames to render: {}", total_output_frames);
-    log_info!("  Output size: {}x{}", output_size, output_size);
+    let encode_workers = args.encode_workers;
+    let debug_colors = args.debug_colors;
+
+    log_info!("");
+    log_info!("Animation duration: {} frames", animation_duration);
+    log_info!("Output fps: {}", fps);
+    if uses_length_override {
+        log_info!("Output length: {:.2}s (overrides cycles)", length_seconds);
+    } else {
+        log_info!("Cycles: {}", cycles);
+        log_info!("Rendering every {}th frame", frame_skip);
+    }
+    log_info!(
+        "Output: {}x{} @ ~{}fps",
+        output_size,
+        output_size,
+        1000 / frame_delay_ms
+    );
+    log_info!("Output frames: {}", total_output_frames);
+    log_info!("Output file: {:?}", output_path);
     if supersample > 1 {
         log_info!(
-            "  Supersample: {}x (render {}x{})",
+            "Supersample: {}x (render {}x{})",
             supersample,
             render_size,
             render_size
         );
     }
-    log_info!("  Workers: {}", worker_count);
-    log_info!("  Output file: {}", args.output);
+    log_info!("Workers: {}", worker_count);
+    log_info!("Encoder workers: {}", encode_workers);
     log_info!("");
 
-    // Render frames
     let total_output_frames_usize = total_output_frames as usize;
     let mut rendered_frames = vec![None; total_output_frames_usize];
     let (tx, rx) = mpsc::channel::<std::result::Result<(u32, image::RgbaImage), (u32, Error)>>();
     let next_frame = AtomicU32::new(0);
     let error_flag = AtomicBool::new(false);
-    let model = Arc::new(model);
-    let anim = Arc::new(anim);
-    let texture = Arc::new(texture);
-    let texture_dims = texture.dimensions();
-    let camera = &camera;
+    let mut render_error: Option<Error> = None;
 
     thread::scope(|scope| {
         for _ in 0..worker_count {
             let tx = tx.clone();
             let next_frame = &next_frame;
             let error_flag = &error_flag;
-            let model = Arc::clone(&model);
-            let anim = Arc::clone(&anim);
-            let texture = Arc::clone(&texture);
-            scope.spawn(move || loop {
-                if error_flag.load(Ordering::Relaxed) {
-                    break;
-                }
-                let index = next_frame.fetch_add(1, Ordering::SeqCst);
-                if index >= total_output_frames {
-                    break;
-                }
+            let registry = Arc::clone(&registry);
+            let model_path = model_path.clone();
+            let anim_path = anim_path.clone();
+            let fallbacks_path = fallbacks_path.clone();
+            let skin_config_path = skin_config_path.clone();
+            let tint_gradients_path = tint_gradients_path.clone();
+            let player_texture_path = player_texture_path.clone();
+            let camera = Arc::clone(&camera);
+            let skin_override = skin_override.clone();
 
-                let animation_frame = if uses_length_override {
-                    (index as f32) * (source_fps as f32 / fps as f32)
-                } else {
-                    (index * frame_skip) as f32
-                };
-                let anim_frame = (animation_frame % anim_duration as f32).max(0.0);
-
-                let pose = animation::sample_animation(&anim, anim_frame);
-                let scene = match scene::SceneGraph::from_blockymodel_with_pose(&model, &pose, None)
-                {
-                    Ok(s) => s,
-                    Err(e) => {
-                        error_flag.store(true, Ordering::Relaxed);
-                        let _ = tx.send(Err((index, e)));
-                        break;
-                    }
-                };
-
-                let faces = collect_body_parts(&scene, Some(texture_dims));
-                let frame_image = match renderer::render_scene_with_shape_debug(
-                    &faces,
-                    texture.as_ref(),
-                    camera,
-                    render_size,
-                    render_size,
-                    debug_colors,
+            scope.spawn(move || {
+                let renderer = match render_pipeline::BodyRenderer::new(
+                    &model_path,
+                    &anim_path,
+                    registry,
+                    Some(&fallbacks_path),
+                    texture_dimensions,
                 ) {
-                    Ok(img) => img,
-                    Err(e) => {
+                    Ok(renderer) => renderer,
+                    Err(error) => {
                         error_flag.store(true, Ordering::Relaxed);
-                        let _ = tx.send(Err((index, e)));
-                        break;
+                        let _ = tx.send(Err((0, error)));
+                        return;
                     }
                 };
-                let frame_image = if supersample > 1 {
-                    image::imageops::resize(
-                        &frame_image,
-                        output_size,
-                        output_size,
-                        FilterType::CatmullRom,
-                    )
+
+                let mut renderer = if let Some(skin_config) = skin_override {
+                    match renderer.with_skin_config_data(skin_config, &tint_gradients_path) {
+                        Ok(renderer) => renderer,
+                        Err(error) => {
+                            error_flag.store(true, Ordering::Relaxed);
+                            let _ = tx.send(Err((0, error)));
+                            return;
+                        }
+                    }
                 } else {
-                    frame_image
+                    match renderer.with_skin_config(&skin_config_path, &tint_gradients_path) {
+                        Ok(renderer) => renderer,
+                        Err(error) => {
+                            error_flag.store(true, Ordering::Relaxed);
+                            let _ = tx.send(Err((0, error)));
+                            return;
+                        }
+                    }
                 };
 
-                if tx.send(Ok((index, frame_image))).is_err() {
-                    break;
+                let base_texture = match texture::Texture::from_file(&player_texture_path) {
+                    Ok(texture) => texture,
+                    Err(error) => {
+                        error_flag.store(true, Ordering::Relaxed);
+                        let _ = tx.send(Err((0, error)));
+                        return;
+                    }
+                };
+
+                loop {
+                    if error_flag.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let index = next_frame.fetch_add(1, Ordering::SeqCst);
+                    if index >= total_output_frames {
+                        break;
+                    }
+
+                    let animation_frame = if uses_length_override {
+                        (index as f32) * (source_fps as f32 / fps as f32)
+                    } else {
+                        (index * frame_skip) as f32
+                    };
+
+                    if let Err(error) = renderer.set_animation_frame(animation_frame) {
+                        error_flag.store(true, Ordering::Relaxed);
+                        let _ = tx.send(Err((index, error)));
+                        break;
+                    }
+
+                    let frame_image = if debug_colors {
+                        renderer::render_scene_with_shape_debug(
+                            &renderer.faces,
+                            &base_texture,
+                            camera.as_ref(),
+                            render_size,
+                            render_size,
+                            true,
+                        )
+                    } else {
+                        renderer::render_scene_tinted(
+                            &renderer.faces,
+                            &base_texture,
+                            camera.as_ref(),
+                            render_size,
+                            render_size,
+                            &renderer.tint_config,
+                        )
+                    };
+
+                    let frame_image = match frame_image {
+                        Ok(image) => image,
+                        Err(error) => {
+                            error_flag.store(true, Ordering::Relaxed);
+                            let _ = tx.send(Err((index, error)));
+                            break;
+                        }
+                    };
+
+                    let frame_image = if supersample > 1 {
+                        image::imageops::resize(
+                            &frame_image,
+                            output_size,
+                            output_size,
+                            FilterType::CatmullRom,
+                        )
+                    } else {
+                        frame_image
+                    };
+
+                    if tx.send(Ok((index, frame_image))).is_err() {
+                        break;
+                    }
                 }
             });
         }
@@ -419,16 +382,33 @@ fn main() {
                     log_print!("\rRendering frame {}/{}...", completed, total_output_frames);
                 }
                 Ok(Err((index, error))) => {
-                    log_error!("\nError rendering frame {}: {}", index, error);
-                    std::process::exit(1);
+                    error_flag.store(true, Ordering::Relaxed);
+                    render_error = Some(error);
+                    log_error!(
+                        "\nError rendering frame {}: {}",
+                        index,
+                        render_error.as_ref().unwrap()
+                    );
+                    break;
                 }
                 Err(_) => {
-                    log_error!("\nFrame worker channel closed unexpectedly");
-                    std::process::exit(1);
+                    error_flag.store(true, Ordering::Relaxed);
+                    render_error = Some(Error::Parse(
+                        "Frame worker channel closed unexpectedly".to_string(),
+                    ));
+                    log_error!(
+                        "\nError rendering frames: {}",
+                        render_error.as_ref().unwrap()
+                    );
+                    break;
                 }
             }
         }
     });
+
+    if let Some(error) = render_error {
+        return Err(error);
+    }
 
     let rendered_frames: Vec<image::RgbaImage> = rendered_frames
         .into_iter()
@@ -442,15 +422,14 @@ fn main() {
     );
     log_info!("");
 
-    // Export GIF
-    log_info!("Encoding GIF...");
-    match output::export_gif_owned(rendered_frames, Path::new(&args.output), frame_delay_ms) {
-        Ok(()) => {
-            log_info!("Successfully saved to: {}", args.output);
-        }
-        Err(e) => {
-            log_error!("Error exporting GIF: {}", e);
-            std::process::exit(1);
-        }
-    }
+    log_info!("Encoding GIF to {:?}...", output_path);
+    output::export_gif_auto(
+        rendered_frames,
+        &output_path,
+        frame_delay_ms,
+        encode_workers,
+    )?;
+
+    log_info!("Done!");
+    Ok(())
 }

@@ -64,6 +64,10 @@ struct Args {
     #[arg(long, default_value_t = 30)]
     fps: u32,
 
+    /// Player username or UUID to fetch skin from PlayerDB
+    #[arg(long)]
+    skin: Option<String>,
+
     /// Output image size (width and height)
     #[arg(short, long, default_value_t = 512)]
     size: u32,
@@ -75,6 +79,10 @@ struct Args {
     /// Number of worker threads (0 = auto)
     #[arg(long, default_value_t = 0)]
     workers: usize,
+
+    /// Number of encoder threads (0 = ffmpeg default)
+    #[arg(long, default_value_t = 0)]
+    encode_workers: u32,
 
     /// Number of animation cycles to render
     #[arg(short, long, default_value_t = 1)]
@@ -152,6 +160,13 @@ fn main() -> Result<()> {
     let animation =
         models::parse_blockyanim_from_file(&anim_path).map_err(|e| Error::Parse(e.to_string()))?;
 
+    let skin_override = if let Some(player_id) = &args.skin {
+        log_info!("Fetching skin from PlayerDB for {}...", player_id);
+        Some(playerdb::fetch_skin_config(player_id)?)
+    } else {
+        None
+    };
+
     let camera = Arc::new(build_camera(args.camera.clone()));
 
     let source_fps = 60u32;
@@ -174,6 +189,7 @@ fn main() -> Result<()> {
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
     let worker_count = resolve_workers(args.workers);
+    let encode_workers = args.encode_workers;
 
     log_info!("");
     log_info!("Animation duration: {} frames", animation_duration);
@@ -201,6 +217,7 @@ fn main() -> Result<()> {
         );
     }
     log_info!("Workers: {}", worker_count);
+    log_info!("Encoder workers: {}", encode_workers);
     log_info!("");
 
     let total_output_frames_usize = total_output_frames as usize;
@@ -223,6 +240,7 @@ fn main() -> Result<()> {
             let tint_gradients_path = tint_gradients_path.clone();
             let player_texture_path = player_texture_path.clone();
             let camera = Arc::clone(&camera);
+            let skin_override = skin_override.clone();
 
             scope.spawn(move || {
                 let renderer = match render_pipeline::BodyRenderer::new(
@@ -240,7 +258,16 @@ fn main() -> Result<()> {
                     }
                 };
 
-                let mut renderer =
+                let mut renderer = if let Some(skin_config) = skin_override {
+                    match renderer.with_skin_config_data(skin_config, &tint_gradients_path) {
+                        Ok(renderer) => renderer,
+                        Err(error) => {
+                            error_flag.store(true, Ordering::Relaxed);
+                            let _ = tx.send(Err((0, error)));
+                            return;
+                        }
+                    }
+                } else {
                     match renderer.with_skin_config(&skin_config_path, &tint_gradients_path) {
                         Ok(renderer) => renderer,
                         Err(error) => {
@@ -248,7 +275,17 @@ fn main() -> Result<()> {
                             let _ = tx.send(Err((0, error)));
                             return;
                         }
-                    };
+                    }
+                };
+
+                let base_texture = match texture::Texture::from_file(&player_texture_path) {
+                    Ok(texture) => texture,
+                    Err(error) => {
+                        error_flag.store(true, Ordering::Relaxed);
+                        let _ = tx.send(Err((0, error)));
+                        return;
+                    }
+                };
 
                 loop {
                     if error_flag.load(Ordering::Relaxed) {
@@ -271,11 +308,13 @@ fn main() -> Result<()> {
                         break;
                     }
 
-                    let frame_image = match renderer.render(
+                    let frame_image = match renderer::render_scene_tinted(
+                        &renderer.faces,
+                        &base_texture,
                         camera.as_ref(),
                         render_size,
                         render_size,
-                        &player_texture_path,
+                        &renderer.tint_config,
                     ) {
                         Ok(image) => image,
                         Err(error) => {
@@ -354,7 +393,7 @@ fn main() -> Result<()> {
     log_info!("");
 
     log_info!("Encoding WebM to {:?}...", output_path);
-    output::export_webm(rendered_frames, &output_path, output_fps)?;
+    output::export_webm_with_threads(rendered_frames, &output_path, output_fps, encode_workers)?;
 
     log_info!("Done!");
     Ok(())
