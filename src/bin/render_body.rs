@@ -65,7 +65,7 @@ fn main() -> Result<()> {
         });
         let t4 = s.spawn(|| {
             renderer.render(
-                &camera::Camera::full_body_front(),
+                &camera::Camera::front_right_view(),
                 1024,
                 1024,
                 &player_texture_path,
@@ -85,7 +85,7 @@ fn main() -> Result<()> {
     output::export_png(&image, Path::new(&output_path.replace("{}", "headshot")))?;
     output::export_png(&image2, Path::new(&output_path.replace("{}", "isometric_head")))?;
     output::export_png(&image3, Path::new(&output_path.replace("{}", "player_bust")))?;
-    output::export_png(&image4, Path::new(&output_path.replace("{}", "full_body_front")))?;
+    output::export_png(&image4, Path::new(&output_path.replace("{}", "front_right")))?;
 
     log_info!("Done!");
     Ok(())
