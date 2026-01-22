@@ -18,6 +18,8 @@ pub enum HeadAccessoryCulling {
 }
 
 pub struct BodyRenderer {
+    pub model: models::BlockyModel,
+    pub animation: models::BlockyAnimation,
     pub scene: scene::SceneGraph,
     pub registry: Arc<cosmetics::CosmeticRegistry>,
     pub tint_config: renderer::TintConfig,
@@ -28,6 +30,7 @@ pub struct BodyRenderer {
     pub active_head_accessory_culling: Option<HeadAccessoryCulling>,
     pub hair_face_range: Option<(usize, usize)>, // (start_index, end_index) of hair faces
     pub asset_provider: Arc<dyn AssetProvider>,
+    pub skin_config: Option<skin::SkinConfig>,
 }
 
 impl BodyRenderer {
@@ -82,6 +85,8 @@ impl BodyRenderer {
         let tint_config = renderer::TintConfig::default();
 
         Ok(Self {
+            model,
+            animation,
             scene,
             registry,
             tint_config,
@@ -92,6 +97,7 @@ impl BodyRenderer {
             active_head_accessory_culling: None,
             hair_face_range: None,
             asset_provider: provider,
+            skin_config: None,
         })
     }
 
@@ -113,11 +119,42 @@ impl BodyRenderer {
         self.tint_config
             .apply_resolved_tints_with_provider(&tints, self.asset_provider.as_ref());
 
-        // Attach all cosmetics based on skin config
-        self.attach_base_body();
-        self.attach_from_skin_config(&skin_config);
+        self.skin_config = Some(skin_config);
+        let skin_config = self.skin_config.clone();
+        self.reset_render_state();
+        if let Some(config) = skin_config {
+            // Attach all cosmetics based on skin config
+            self.attach_base_body();
+            self.attach_from_skin_config(&config);
+        }
 
         Ok(self)
+    }
+
+    pub fn set_animation_frame(&mut self, frame: f32) -> crate::Result<()> {
+        let pose = animation::sample_animation(&self.animation, frame);
+        self.rebuild_scene_for_pose(&pose)
+    }
+
+    pub fn animation_duration(&self) -> u32 {
+        self.animation.duration
+    }
+
+    fn reset_render_state(&mut self) {
+        self.faces.clear();
+        self.shapes.clear();
+        self.active_head_accessory_culling = None;
+        self.hair_face_range = None;
+    }
+
+    fn rebuild_scene_for_pose(&mut self, pose: &animation::AnimationPose) -> crate::Result<()> {
+        self.scene = scene::SceneGraph::from_blockymodel_with_pose(&self.model, pose, None)?;
+        self.reset_render_state();
+        if let Some(config) = self.skin_config.clone() {
+            self.attach_base_body();
+            self.attach_from_skin_config(&config);
+        }
+        Ok(())
     }
 
     fn attach_base_body(&mut self) {

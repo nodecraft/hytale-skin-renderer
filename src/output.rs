@@ -4,6 +4,8 @@ use crate::error::{Error, Result};
 use image::{codecs::gif::GifEncoder, Frame, ImageFormat, RgbaImage};
 use std::fs::File;
 use std::path::Path;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Export an RGBA image to a PNG file
 pub fn export_png(image: &RgbaImage, path: &Path) -> Result<()> {
@@ -37,6 +39,13 @@ pub fn create_image_buffer(width: u32, height: u32) -> RgbaImage {
 /// # Returns
 /// Result indicating success or failure
 pub fn export_gif(frames: &[RgbaImage], path: &Path, frame_delay_ms: u16) -> Result<()> {
+    export_gif_owned(frames.to_vec(), path, frame_delay_ms)
+}
+
+/// Export a sequence of RGBA images as an animated GIF without cloning frames
+///
+/// This variant consumes the frame buffer so encoding can avoid per-frame clones.
+pub fn export_gif_owned(frames: Vec<RgbaImage>, path: &Path, frame_delay_ms: u16) -> Result<()> {
     if frames.is_empty() {
         return Err(Error::Parse("No frames provided for GIF".to_string()));
     }
@@ -55,7 +64,7 @@ pub fn export_gif(frames: &[RgbaImage], path: &Path, frame_delay_ms: u16) -> Res
     for frame_image in frames {
         // Create a frame with the specified delay
         let frame = Frame::from_parts(
-            frame_image.clone(),
+            frame_image,
             0,
             0,
             image::Delay::from_numer_denom_ms(delay_centisecs * 10, 1),
@@ -63,6 +72,74 @@ pub fn export_gif(frames: &[RgbaImage], path: &Path, frame_delay_ms: u16) -> Res
         encoder.encode_frame(frame).map_err(|e| Error::Image(e))?;
     }
 
+    Ok(())
+}
+
+/// Export a sequence of RGBA images as a WebM animation.
+///
+/// This requires `ffmpeg` to be available on PATH.
+pub fn export_webm(frames: Vec<RgbaImage>, path: &Path, fps: u32) -> Result<()> {
+    if frames.is_empty() {
+        return Err(Error::Parse("No frames provided for WebM".to_string()));
+    }
+
+    let output_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_err(Error::Io)?.join(path)
+    };
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| Error::Parse(format!("Failed to generate timestamp: {}", e)))?
+        .as_nanos();
+    let temp_dir = std::env::temp_dir().join(format!("hytale_webm_{}", timestamp));
+    std::fs::create_dir_all(&temp_dir).map_err(Error::Io)?;
+
+    let cleanup = || std::fs::remove_dir_all(&temp_dir).map_err(Error::Io);
+
+    for (index, frame) in frames.into_iter().enumerate() {
+        let frame_path = temp_dir.join(format!("frame_{:04}.png", index));
+        frame
+            .save_with_format(&frame_path, ImageFormat::Png)
+            .map_err(Error::Image)?;
+    }
+
+    let fps = fps.max(1);
+    let output = Command::new("ffmpeg")
+        .arg("-y")
+        .arg("-framerate")
+        .arg(fps.to_string())
+        .arg("-i")
+        .arg("frame_%04d.png")
+        .arg("-c:v")
+        .arg("libvpx-vp9")
+        .arg("-pix_fmt")
+        .arg("yuva420p")
+        .arg("-b:v")
+        .arg("0")
+        .arg("-crf")
+        .arg("32")
+        .arg("-an")
+        .arg(&output_path)
+        .current_dir(&temp_dir)
+        .output()
+        .map_err(|e| Error::Io(e))?;
+
+    let cleanup_result = cleanup();
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        let message = if stderr.is_empty() {
+            "ffmpeg failed to encode WebM".to_string()
+        } else {
+            format!("ffmpeg failed to encode WebM: {}", stderr)
+        };
+        return Err(Error::Parse(message));
+    }
+
+    cleanup_result?;
     Ok(())
 }
 

@@ -21,12 +21,12 @@ name = "render-body"
 path = "src/bin/render_body.rs"
 
 [[bin]]
-name = "render-gif"
-path = "src/bin/render_gif.rs"
+name = "render-webm"
+path = "src/bin/render_webm.rs"
 
 [[bin]]
-name = "render-animation"
-path = "src/bin/render_animation.rs"
+name = "render-gif"
+path = "src/bin/render_gif.rs"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
