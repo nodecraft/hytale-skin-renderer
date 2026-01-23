@@ -668,14 +668,18 @@ pub fn apply_hair_culling_to_range(
         }
     };
 
-    // Remove faces in the range that should be culled (iterate backwards to avoid index issues)
-    let mut i = end_index;
-    while i > start_index {
-        i -= 1;
-        if let Some(name) = &faces[i].node_name {
-            if !should_keep_part(name) {
-                faces.remove(i);
+    // Remove faces in the range that should be culled
+    let mut index = 0usize;
+    faces.retain(|face| {
+        let keep = if index >= start_index && index < end_index {
+            match face.node_name.as_ref() {
+                Some(name) => should_keep_part(name),
+                None => true,
             }
-        }
-    }
+        } else {
+            true
+        };
+        index += 1;
+        keep
+    });
 }

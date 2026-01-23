@@ -6,8 +6,8 @@ use crate::{
     cosmetics, models, renderer, scene, skin, texture,
 };
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone)]
 pub enum HeadAccessoryCulling {
@@ -31,6 +31,7 @@ pub struct BodyRenderer {
     pub hair_face_range: Option<(usize, usize)>, // (start_index, end_index) of hair faces
     pub asset_provider: Arc<dyn AssetProvider>,
     pub skin_config: Option<skin::SkinConfig>,
+    base_texture_cache: Mutex<Option<(PathBuf, Arc<texture::Texture>)>>,
 }
 
 impl BodyRenderer {
@@ -98,6 +99,7 @@ impl BodyRenderer {
             hair_face_range: None,
             asset_provider: provider,
             skin_config: None,
+            base_texture_cache: Mutex::new(None),
         })
     }
 
@@ -489,53 +491,54 @@ impl BodyRenderer {
                 })
             });
 
-            let mut i = face_count_before;
-            while i < self.faces.len() {
-                let face_type = &self.faces[i].face.texture_face;
-                let node_name = &self.faces[i].node_name;
-
-                let mut should_remove = false;
-
-                if let Some((min_x, max_x, min_y, max_y, min_z, max_z, head_inv_transform)) =
-                    head_info
-                {
-                    // Calculate face center in world space
-                    let mut world_center = glam::Vec3::ZERO;
-                    for v in &self.faces[i].face.vertices {
-                        world_center += v.position;
-                    }
-                    world_center /= self.faces[i].face.vertices.len() as f32;
-
-                    // Transform center to Head local space
-                    let local_center = head_inv_transform.transform_point3(world_center);
-
-                    // A face is considered "internal" if it is within the head's volume
-                    let is_spatially_internal = local_center.x > min_x - 0.1
-                        && local_center.x < max_x + 0.1
-                        && local_center.y > min_y - 0.1
-                        && local_center.y < max_y + 0.1
-                        && local_center.z > min_z - 0.1
-                        && local_center.z < max_z + 0.1;
-
-                    if face_type == "bottom" && is_spatially_internal {
-                        should_remove = true;
-                    } else if face_type == "top"
-                        && is_spatially_internal
-                        && node_name.as_ref().is_some_and(|n| n.contains("Base"))
-                    {
-                        should_remove = true;
-                    }
-                } else if face_type == "bottom" {
-                    // Fallback to old logic if Head node not found
-                    should_remove = true;
-                }
-
-                if should_remove {
-                    self.faces.remove(i);
+            let mut index = 0usize;
+            self.faces.retain(|face| {
+                let keep = if index < face_count_before {
+                    true
                 } else {
-                    i += 1;
-                }
-            }
+                    let face_type = face.face.texture_face.as_str();
+                    let node_name = face.node_name.as_ref();
+                    let mut should_remove = false;
+
+                    if let Some((min_x, max_x, min_y, max_y, min_z, max_z, head_inv_transform)) =
+                        head_info
+                    {
+                        // Calculate face center in world space
+                        let mut world_center = glam::Vec3::ZERO;
+                        for v in &face.face.vertices {
+                            world_center += v.position;
+                        }
+                        world_center /= face.face.vertices.len() as f32;
+
+                        // Transform center to Head local space
+                        let local_center = head_inv_transform.transform_point3(world_center);
+
+                        // A face is considered "internal" if it is within the head's volume
+                        let is_spatially_internal = local_center.x > min_x - 0.1
+                            && local_center.x < max_x + 0.1
+                            && local_center.y > min_y - 0.1
+                            && local_center.y < max_y + 0.1
+                            && local_center.z > min_z - 0.1
+                            && local_center.z < max_z + 0.1;
+
+                        if face_type == "bottom" && is_spatially_internal {
+                            should_remove = true;
+                        } else if face_type == "top"
+                            && is_spatially_internal
+                            && node_name.map_or(false, |name| name.contains("Base"))
+                        {
+                            should_remove = true;
+                        }
+                    } else if face_type == "bottom" {
+                        // Fallback to old logic if Head node not found
+                        should_remove = true;
+                    }
+
+                    !should_remove
+                };
+                index += 1;
+                keep
+            });
         }
 
         // Overpants
@@ -640,12 +643,31 @@ impl BodyRenderer {
         output_height: u32,
         base_texture_path: &Path,
     ) -> crate::Result<image::RgbaImage> {
-        let texture_bytes = self.asset_provider.read_bytes(base_texture_path)?;
-        let texture = texture::Texture::from_bytes(&texture_bytes)?;
+        let texture = {
+            let mut cache = self
+                .base_texture_cache
+                .lock()
+                .map_err(|_| crate::Error::Parse("Base texture cache lock poisoned".to_string()))?;
+            if let Some((cached_path, cached_texture)) = cache.as_ref() {
+                if cached_path == base_texture_path {
+                    Arc::clone(cached_texture)
+                } else {
+                    let texture_bytes = self.asset_provider.read_bytes(base_texture_path)?;
+                    let texture = Arc::new(texture::Texture::from_bytes(&texture_bytes)?);
+                    *cache = Some((base_texture_path.to_path_buf(), Arc::clone(&texture)));
+                    texture
+                }
+            } else {
+                let texture_bytes = self.asset_provider.read_bytes(base_texture_path)?;
+                let texture = Arc::new(texture::Texture::from_bytes(&texture_bytes)?);
+                *cache = Some((base_texture_path.to_path_buf(), Arc::clone(&texture)));
+                texture
+            }
+        };
 
         renderer::render_scene_tinted(
             &self.faces,
-            &texture,
+            texture.as_ref(),
             camera,
             output_width,
             output_height,

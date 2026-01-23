@@ -189,8 +189,10 @@ fn render_scene_internal(
     // Project all faces to screen space
     let mut render_faces: Vec<RenderFace> = Vec::new();
 
-    // Track unique shapes to assign part indices for debug coloring
+    // Track unique parts to assign part indices for debug coloring
     let mut shape_to_index: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::new();
+    let mut node_name_to_index: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut next_part_index = 0usize;
 
@@ -206,8 +208,14 @@ fn render_scene_internal(
             &render_face.texture,
             &render_face.tint,
         );
-        // Determine part index based on shape pointer (each unique shape = different body part)
-        let part_index = if let Some(ref s) = shape {
+        // Determine part index based on node name when available, otherwise shape pointer
+        let part_index = if let Some(name) = node_name.as_ref() {
+            *node_name_to_index.entry(name.clone()).or_insert_with(|| {
+                let idx = next_part_index;
+                next_part_index += 1;
+                idx
+            })
+        } else if let Some(ref s) = shape {
             let shape_ptr = s as *const _ as usize;
             *shape_to_index.entry(shape_ptr).or_insert_with(|| {
                 let idx = next_part_index;

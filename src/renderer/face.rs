@@ -3,7 +3,7 @@
 //! Handles converting face quads to triangles and managing texture mapping.
 
 use crate::error::Result;
-use crate::models::Vector3;
+use crate::models::{UvAngle, UvFace, UvMirror, UvOffset, Vector3};
 use crate::texture::Texture;
 use image::RgbaImage;
 
@@ -24,6 +24,12 @@ pub(crate) fn render_face_to_image_tinted(
     tint_config: Option<&TintConfig>,
     config: RenderConfig,
 ) -> Result<()> {
+    let default_uv_face = UvFace {
+        offset: UvOffset { x: 0.0, y: 0.0 },
+        mirror: UvMirror { x: false, y: false },
+        angle: UvAngle(0),
+    };
+
     // Get texture face mapping from shape, or use default
     let uv_face = if let Some(s) = shape {
         match render_face.texture_face.as_str() {
@@ -44,7 +50,26 @@ pub(crate) fn render_face_to_image_tinted(
     // (e.g., head accessories with only front/right layouts)
     let uv_face = match uv_face {
         Some(face) => face,
-        None => return Ok(()), // Skip this face entirely
+        None => {
+            let use_default_uv = match shape {
+                Some(s) => {
+                    let has_any_layout = s.texture_layout.front.is_some()
+                        || s.texture_layout.back.is_some()
+                        || s.texture_layout.left.is_some()
+                        || s.texture_layout.right.is_some()
+                        || s.texture_layout.top.is_some()
+                        || s.texture_layout.bottom.is_some();
+                    !has_any_layout
+                }
+                None => true,
+            };
+
+            if use_default_uv {
+                &default_uv_face
+            } else {
+                return Ok(());
+            }
+        }
     };
 
     let (face_width, face_height) = if let Some(s) = shape {

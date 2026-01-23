@@ -303,12 +303,14 @@ pub fn apply_tint(pixel: Rgba<u8>, gradient: &TintGradient) -> Rgba<u8> {
         return pixel;
     }
 
+    const GREYSCALE_THRESHOLD: u8 = 1;
+
     // Detect greyscale: check if R ≈ G ≈ B
     let min = pixel[0].min(pixel[1]).min(pixel[2]);
     let max = pixel[0].max(pixel[1]).max(pixel[2]);
     let deviation = max - min;
 
-    if deviation <= 1 {
+    if deviation <= GREYSCALE_THRESHOLD {
         // Greyscale threshold
         // Tint greyscale pixels using average luminance
         let luminance = ((pixel[0] as u16 + pixel[1] as u16 + pixel[2] as u16) / 3) as u8;
