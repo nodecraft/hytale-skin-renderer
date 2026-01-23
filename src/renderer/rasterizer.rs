@@ -50,13 +50,45 @@ pub(crate) fn render_triangle_tinted(
     let (uv1_u, uv1_v) = uvs[1];
     let (uv2_u, uv2_v) = uvs[2];
 
-    let min_x = x0.min(x1).min(x2).max(0.0) as u32;
-    let max_x = x0.max(x1).max(x2).min(image.width() as f32) as u32;
-    let min_y = y0.min(y1).min(y2).max(0.0) as u32;
-    let max_y = y0.max(y1).max(y2).min(image.height() as f32) as u32;
+    let width = image.width().max(1);
+    let height = image.height().max(1);
 
-    for y in min_y..=max_y.min(image.height() - 1) {
-        for x in min_x..=max_x.min(image.width() - 1) {
+    let min_x = x0.min(x1).min(x2).max(0.0) as u32;
+    let max_x = x0.max(x1).max(x2).min((width - 1) as f32).max(0.0) as u32;
+    let min_y = y0.min(y1).min(y2).max(0.0) as u32;
+    let max_y = y0.max(y1).max(y2).min((height - 1) as f32).max(0.0) as u32;
+
+    let tint_gradient = if let Some(tint) = specific_tint {
+        Some(tint)
+    } else if let Some(tc) = tint_config {
+        node_name.and_then(|name| tc.get_tint_for_node(name))
+    } else {
+        None
+    };
+
+    let lighting_lut = if config.light_config.enabled {
+        let n_dot_l = face_normal
+            .dot(config.light_config.light_direction)
+            .max(0.0);
+        let lighting =
+            (config.light_config.ambient + config.light_config.diffuse * n_dot_l).min(1.0);
+        if (lighting - 1.0).abs() < 0.0001 {
+            None
+        } else {
+            let mut table = [0u8; 256];
+            for (i, slot) in table.iter_mut().enumerate() {
+                let linear = (i as f32 / 255.0).powf(2.2) * lighting;
+                *slot = (linear.powf(1.0 / 2.2) * 255.0).clamp(0.0, 255.0) as u8;
+            }
+            Some(table)
+        }
+    } else {
+        None
+    };
+    let lighting_lut = lighting_lut.as_ref();
+
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
 
@@ -72,7 +104,7 @@ pub(crate) fn render_triangle_tinted(
                     let tex_u = bary_w * uv0_u + bary_v * uv1_u + bary_u * uv2_u;
                     let tex_v = bary_w * uv0_v + bary_v * uv1_v + bary_u * uv2_v;
 
-                    let pixel = if let Some(tint) = specific_tint {
+                    let pixel = if let Some(tint) = tint_gradient {
                         if config.bilinear_filtering {
                             sample_face_texture_tinted_bilinear(
                                 texture,
@@ -94,70 +126,6 @@ pub(crate) fn render_triangle_tinted(
                                 tint,
                             )
                         }
-                    } else if let Some(tc) = tint_config {
-                        if let Some(name) = node_name {
-                            if let Some(gradient) = tc.get_tint_for_node(name) {
-                                if config.bilinear_filtering {
-                                    sample_face_texture_tinted_bilinear(
-                                        texture,
-                                        uv_face,
-                                        face_width,
-                                        face_height,
-                                        tex_u,
-                                        tex_v,
-                                        gradient,
-                                    )
-                                } else {
-                                    sample_face_texture_tinted(
-                                        texture,
-                                        uv_face,
-                                        face_width,
-                                        face_height,
-                                        tex_u,
-                                        tex_v,
-                                        gradient,
-                                    )
-                                }
-                            } else {
-                                if config.bilinear_filtering {
-                                    sample_face_texture_bilinear(
-                                        texture,
-                                        uv_face,
-                                        face_width,
-                                        face_height,
-                                        tex_u,
-                                        tex_v,
-                                    )
-                                } else {
-                                    sample_face_texture(
-                                        texture,
-                                        uv_face,
-                                        face_width,
-                                        face_height,
-                                        tex_u,
-                                        tex_v,
-                                    )
-                                }
-                            }
-                        } else if config.bilinear_filtering {
-                            sample_face_texture_bilinear(
-                                texture,
-                                uv_face,
-                                face_width,
-                                face_height,
-                                tex_u,
-                                tex_v,
-                            )
-                        } else {
-                            sample_face_texture(
-                                texture,
-                                uv_face,
-                                face_width,
-                                face_height,
-                                tex_u,
-                                tex_v,
-                            )
-                        }
                     } else if config.bilinear_filtering {
                         sample_face_texture_bilinear(
                             texture,
@@ -172,26 +140,12 @@ pub(crate) fn render_triangle_tinted(
                     };
 
                     // Apply lighting if enabled (after tinting, before alpha check)
-                    let pixel = if config.light_config.enabled {
-                        let n_dot_l = face_normal
-                            .dot(config.light_config.light_direction)
-                            .max(0.0);
-                        let lighting = (config.light_config.ambient
-                            + config.light_config.diffuse * n_dot_l)
-                            .min(1.0);
-
-                        // Gamma-correct shading
-                        // Convert sRGB to linear, apply lighting, then back to sRGB
-                        let apply_gamma = |c: u8| -> u8 {
-                            let linear = (c as f32 / 255.0).powf(2.2) * lighting;
-                            (linear.powf(1.0 / 2.2) * 255.0).clamp(0.0, 255.0) as u8
-                        };
-
+                    let pixel = if let Some(lut) = lighting_lut {
                         image::Rgba([
-                            apply_gamma(pixel[0]),
-                            apply_gamma(pixel[1]),
-                            apply_gamma(pixel[2]),
-                            pixel[3], // Alpha unchanged
+                            lut[pixel[0] as usize],
+                            lut[pixel[1] as usize],
+                            lut[pixel[2] as usize],
+                            pixel[3],
                         ])
                     } else {
                         pixel

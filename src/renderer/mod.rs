@@ -187,7 +187,7 @@ fn render_scene_internal(
     let mut depth_buffer = vec![f32::MAX; (output_width * output_height) as usize];
 
     // Project all faces to screen space
-    let mut render_faces: Vec<RenderFace> = Vec::new();
+    let mut render_faces: Vec<RenderFace> = Vec::with_capacity(faces.len());
 
     // Track unique parts to assign part indices for debug coloring
     let mut shape_to_index: std::collections::HashMap<usize, usize> =
@@ -198,6 +198,8 @@ fn render_scene_internal(
 
     // Get view-projection matrix once for all faces
     let vp_matrix = camera.view_projection_matrix(output_width, output_height);
+    let half_width = output_width as f32 * 0.5;
+    let half_height = output_height as f32 * 0.5;
 
     for render_face in faces {
         let (face, _transform, shape, node_name, specific_texture, specific_tint) = (
@@ -232,8 +234,8 @@ fn render_scene_internal(
             let face_normal = clipped_vertices[0].normal;
 
             // Project clipped vertices to screen space
-            let mut screen_vertices = Vec::new();
-            let mut face_vertices_world = Vec::new();
+            let mut screen_vertices = Vec::with_capacity(clipped_vertices.len());
+            let mut face_vertices_world = Vec::with_capacity(clipped_vertices.len());
 
             for clip_vertex in &clipped_vertices {
                 // Perform perspective divide
@@ -244,8 +246,8 @@ fn render_scene_internal(
                 );
 
                 // Convert to screen space
-                let screen_x = (ndc.x + 1.0) * 0.5 * output_width as f32;
-                let screen_y = (1.0 - ndc.y) * 0.5 * output_height as f32;
+                let screen_x = (ndc.x + 1.0) * half_width;
+                let screen_y = (1.0 - ndc.y) * half_height;
 
                 // Calculate view-space depth for z-buffer
                 let world_pos_vec3 = Vector3 {
