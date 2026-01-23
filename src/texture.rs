@@ -41,6 +41,11 @@ impl Texture {
         (self.width, self.height)
     }
 
+    /// Convert to an RGBA8 image for GPU uploads
+    pub fn to_rgba8(&self) -> image::RgbaImage {
+        self.image.to_rgba8()
+    }
+
     /// Sample a pixel directly using absolute pixel coordinates
     /// This avoids precision loss from UV normalization
     pub fn sample_pixel(&self, x: f32, y: f32) -> Rgba<u8> {

@@ -643,6 +643,23 @@ impl BodyRenderer {
         output_height: u32,
         base_texture_path: &Path,
     ) -> crate::Result<image::RgbaImage> {
+        self.render_with_config(
+            camera,
+            output_width,
+            output_height,
+            base_texture_path,
+            renderer::RenderConfig::default(),
+        )
+    }
+
+    pub fn render_with_config(
+        &self,
+        camera: &dyn camera::CameraProjection,
+        output_width: u32,
+        output_height: u32,
+        base_texture_path: &Path,
+        config: renderer::RenderConfig,
+    ) -> crate::Result<image::RgbaImage> {
         let texture = {
             let mut cache = self
                 .base_texture_cache
@@ -665,13 +682,14 @@ impl BodyRenderer {
             }
         };
 
-        renderer::render_scene_tinted(
+        renderer::render_scene_tinted_with_config(
             &self.faces,
             texture.as_ref(),
             camera,
             output_width,
             output_height,
             &self.tint_config,
+            config,
         )
     }
 }

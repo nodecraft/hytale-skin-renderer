@@ -2,7 +2,6 @@
 
 use clap::{Parser, ValueEnum};
 use hytale_skin_renderer::*;
-use image::imageops::FilterType;
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -107,6 +106,10 @@ struct Args {
     /// Camera preset to use for rendering
     #[arg(long, value_enum)]
     camera: Option<CameraPreset>,
+
+    /// Rendering backend (auto, cpu, gpu)
+    #[arg(long, value_enum, default_value = "auto")]
+    backend: RenderBackendMode,
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -127,6 +130,13 @@ enum CameraPreset {
     Headshot,
     IsometricHead,
     PlayerBust,
+}
+
+#[derive(Clone, Debug, ValueEnum)]
+enum RenderBackendMode {
+    Auto,
+    Cpu,
+    Gpu,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -321,6 +331,10 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
     let output_size = args.size.unwrap_or(1024).max(1);
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
+    let mut render_config = render_config_from_args(args);
+    if supersample > 1 {
+        render_config.final_output_size = Some((output_size, output_size));
+    }
 
     log_info!("=== Hytale Body Renderer ===");
     log_info!("");
@@ -381,11 +395,12 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
         let view = &views[0];
         vec![(
             view.name.clone(),
-            renderer.render(
+            renderer.render_with_config(
                 view.camera.as_ref(),
                 render_size,
                 render_size,
                 &player_texture_path,
+                render_config,
             )?,
         )]
     } else {
@@ -395,10 +410,17 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
                 let camera = Arc::clone(&view.camera);
                 let name = view.name.clone();
                 let texture_path = player_texture_path.clone();
+                let config = render_config;
                 let renderer_ref = &renderer;
                 handles.push(scope.spawn(move || {
                     renderer_ref
-                        .render(camera.as_ref(), render_size, render_size, &texture_path)
+                        .render_with_config(
+                            camera.as_ref(),
+                            render_size,
+                            render_size,
+                            &texture_path,
+                            config,
+                        )
                         .map(|image| (name, image))
                 }));
             }
@@ -415,11 +437,6 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
         let output_path =
             resolve_body_output_path(&output_template, &view_name, requires_template)?;
         ensure_parent_dir(&output_path)?;
-        let image = if supersample > 1 {
-            image::imageops::resize(&image, output_size, output_size, FilterType::CatmullRom)
-        } else {
-            image
-        };
         log_info!("Saving output to {:?}", output_path);
         output::export_png(&image, &output_path)?;
     }
@@ -491,6 +508,10 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
     let output_size = args.size.unwrap_or(512).max(1);
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
+    let mut render_config = render_config_from_args(args);
+    if supersample > 1 {
+        render_config.final_output_size = Some((output_size, output_size));
+    }
     let worker_count = resolve_workers(args.workers);
     let encode_workers = args.encode_workers;
     let batch_mode = args.animations_dir.is_some();
@@ -665,13 +686,14 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
                             break;
                         }
 
-                        let frame_image = match renderer::render_scene_tinted(
+                        let frame_image = match renderer::render_scene_tinted_with_config(
                             &renderer.faces,
                             &base_texture,
                             camera.as_ref(),
                             render_size,
                             render_size,
                             &renderer.tint_config,
+                            render_config,
                         ) {
                             Ok(image) => image,
                             Err(error) => {
@@ -680,17 +702,6 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
                                 break;
                             }
                         };
-                        let frame_image = if supersample > 1 {
-                            image::imageops::resize(
-                                &frame_image,
-                                output_size,
-                                output_size,
-                                FilterType::CatmullRom,
-                            )
-                        } else {
-                            frame_image
-                        };
-
                         if tx.send(Ok((index, frame_image))).is_err() {
                             break;
                         }
@@ -776,11 +787,22 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
     Ok(())
 }
 
+fn render_config_from_args(args: &Args) -> renderer::RenderConfig {
+    let mut config = renderer::RenderConfig::default();
+    config.backend = match args.backend {
+        RenderBackendMode::Auto => renderer::RenderBackend::Auto,
+        RenderBackendMode::Cpu => renderer::RenderBackend::Cpu,
+        RenderBackendMode::Gpu => renderer::RenderBackend::Gpu,
+    };
+    config
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
-    match args.pipeline {
+    let result = match args.pipeline {
         Pipeline::Body => run_body_pipeline(&args),
         Pipeline::Gif => run_animation_pipeline(&args, AnimationOutput::Gif),
         Pipeline::Webm => run_animation_pipeline(&args, AnimationOutput::Webm),
-    }
+    };
+    result
 }

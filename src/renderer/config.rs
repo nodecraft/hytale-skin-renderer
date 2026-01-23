@@ -31,6 +31,17 @@ pub struct TintConfig {
     pub undertop: Option<TintGradient>,
 }
 
+/// Rendering backend selection
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderBackend {
+    /// Automatically pick GPU if available, otherwise CPU
+    Auto,
+    /// Force CPU rasterizer
+    Cpu,
+    /// Force GPU rasterizer (requires gpu feature)
+    Gpu,
+}
+
 impl Default for TintConfig {
     fn default() -> Self {
         TintConfig {
@@ -189,6 +200,10 @@ pub struct RenderConfig {
     pub blur_amount: f32,
     /// Lighting configuration for depth perception
     pub light_config: LightConfig,
+    /// Rendering backend selection
+    pub backend: RenderBackend,
+    /// Optional final output size for downscaling after render
+    pub final_output_size: Option<(u32, u32)>,
 }
 
 impl Default for RenderConfig {
@@ -197,6 +212,8 @@ impl Default for RenderConfig {
             bilinear_filtering: false, // Use nearest-neighbor for pixel-perfect rendering
             blur_amount: 0.0,          // No blur by default
             light_config: LightConfig::default(), // Use default Minecraft-style lighting
+            backend: RenderBackend::Auto,
+            final_output_size: None,
         }
     }
 }

@@ -7,18 +7,43 @@ mod clip;
 mod config;
 mod debug;
 mod face;
+#[cfg(feature = "gpu")]
+mod gpu;
+#[cfg(not(feature = "gpu"))]
+mod gpu {
+    use crate::error::{Error, Result};
+    use crate::renderer::config::{RenderConfig, TintConfig};
+    use crate::renderer::debug::RenderFace;
+    use crate::texture::Texture;
+    use image::RgbaImage;
+
+    pub(crate) fn render_scene_gpu(
+        _render_faces: &[RenderFace],
+        _texture: &Texture,
+        _output_width: u32,
+        _output_height: u32,
+        _tint_config: Option<&TintConfig>,
+        _config: RenderConfig,
+        _depth_range: (f32, f32),
+    ) -> Result<RgbaImage> {
+        Err(Error::Parse(
+            "GPU renderer not enabled (compile with --features gpu)".to_string(),
+        ))
+    }
+}
 mod math;
 mod postprocess;
 mod rasterizer;
 
 // Re-export public API
-pub use config::{LightConfig, RenderConfig, TintConfig};
+pub use config::{LightConfig, RenderBackend, RenderConfig, TintConfig};
 
 use crate::camera::CameraProjection;
 use crate::error::Result;
 use crate::geometry::Face;
 use crate::models::Vector3;
 use crate::texture::Texture;
+use image::imageops::FilterType;
 use image::RgbaImage;
 use std::sync::Arc;
 
@@ -166,27 +191,12 @@ pub fn render_scene_with_shape_debug(
     )
 }
 
-/// Internal render function supporting both tinted and non-tinted rendering
-///
-/// Uses a per-pixel depth buffer (z-buffer) for accurate depth testing.
-/// Faces can be rendered in any order - the z-buffer ensures correct visibility.
-fn render_scene_internal(
+fn build_render_faces(
     faces: &[RenderableFace],
-    texture: &Texture,
     camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
-    debug_mode: bool,
-    tint_config: Option<&TintConfig>,
-    config: RenderConfig,
-) -> Result<RgbaImage> {
-    let mut image = RgbaImage::new(output_width, output_height);
-
-    // Create depth buffer initialized to maximum depth (far plane)
-    // Using a 1D vector with 2D indexing for better cache performance
-    let mut depth_buffer = vec![f32::MAX; (output_width * output_height) as usize];
-
-    // Project all faces to screen space
+) -> Vec<RenderFace> {
     let mut render_faces: Vec<RenderFace> = Vec::with_capacity(faces.len());
 
     // Track unique parts to assign part indices for debug coloring
@@ -235,6 +245,7 @@ fn render_scene_internal(
 
             // Project clipped vertices to screen space
             let mut screen_vertices = Vec::with_capacity(clipped_vertices.len());
+            let mut ndc_depths = Vec::with_capacity(clipped_vertices.len());
             let mut face_vertices_world = Vec::with_capacity(clipped_vertices.len());
 
             for clip_vertex in &clipped_vertices {
@@ -244,6 +255,7 @@ fn render_scene_internal(
                     clip_vertex.clip_pos.y / clip_vertex.clip_pos.w,
                     clip_vertex.clip_pos.z / clip_vertex.clip_pos.w,
                 );
+                let depth_ndc = ((ndc.z + 1.0) * 0.5).clamp(0.0, 1.0);
 
                 // Convert to screen space
                 let screen_x = (ndc.x + 1.0) * half_width;
@@ -258,6 +270,7 @@ fn render_scene_internal(
                 let view_depth = camera.calculate_depth(world_pos_vec3);
 
                 screen_vertices.push((screen_x, screen_y, view_depth));
+                ndc_depths.push(depth_ndc);
 
                 // Rebuild face vertex list for rendering
                 face_vertices_world.push(crate::geometry::Vertex {
@@ -312,6 +325,7 @@ fn render_scene_internal(
 
                 render_faces.push(RenderFace {
                     screen_vertices,
+                    ndc_depths,
                     texture_face: face.texture_face.clone(),
                     face_data: clipped_face,
                     shape: shape.clone(),
@@ -324,6 +338,62 @@ fn render_scene_internal(
             }
         }
     }
+
+    render_faces
+}
+
+/// Internal render function supporting both tinted and non-tinted rendering
+///
+/// Uses a per-pixel depth buffer (z-buffer) for accurate depth testing.
+/// Faces can be rendered in any order - the z-buffer ensures correct visibility.
+fn render_scene_internal(
+    faces: &[RenderableFace],
+    texture: &Texture,
+    camera: &dyn CameraProjection,
+    output_width: u32,
+    output_height: u32,
+    debug_mode: bool,
+    tint_config: Option<&TintConfig>,
+    config: RenderConfig,
+) -> Result<RgbaImage> {
+    let render_faces = build_render_faces(faces, camera, output_width, output_height);
+
+    if !debug_mode {
+        match config.backend {
+            RenderBackend::Gpu => {
+                return gpu::render_scene_gpu(
+                    &render_faces,
+                    texture,
+                    output_width,
+                    output_height,
+                    tint_config,
+                    config,
+                    camera.depth_range(),
+                );
+            }
+            RenderBackend::Auto => match gpu::render_scene_gpu(
+                &render_faces,
+                texture,
+                output_width,
+                output_height,
+                tint_config,
+                config,
+                camera.depth_range(),
+            ) {
+                Ok(image) => return Ok(image),
+                Err(error) => {
+                    crate::log_warn!("GPU renderer unavailable: {}", error);
+                }
+            },
+            RenderBackend::Cpu => {}
+        }
+    }
+
+    let mut image = RgbaImage::new(output_width, output_height);
+
+    // Create depth buffer initialized to maximum depth (far plane)
+    // Using a 1D vector with 2D indexing for better cache performance
+    let mut depth_buffer = vec![f32::MAX; (output_width * output_height) as usize];
 
     // Render each face
     for render_face in &render_faces {
@@ -343,5 +413,19 @@ fn render_scene_internal(
         }
     }
 
-    Ok(image)
+    Ok(apply_final_output_size(image, config))
+}
+
+fn apply_final_output_size(image: RgbaImage, config: RenderConfig) -> RgbaImage {
+    if let Some((target_width, target_height)) = config.final_output_size {
+        if image.width() != target_width || image.height() != target_height {
+            return image::imageops::resize(
+                &image,
+                target_width,
+                target_height,
+                FilterType::CatmullRom,
+            );
+        }
+    }
+    image
 }
