@@ -93,7 +93,7 @@ jobs:
           set -euo pipefail
           dist="dist/${{ matrix.target }}"
           mkdir -p "$dist"
-          bins=(hytale-renderer render-gif render-webm render-pelvis)
+          bins=(hytale-renderer)
           ext=""
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             ext=".exe"
