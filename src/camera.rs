@@ -14,6 +14,11 @@ pub trait CameraProjection {
 
     /// Calculate depth for a point (for sorting)
     fn calculate_depth(&self, point: Vector3) -> f32;
+
+    /// Provide near/far depth range for depth normalization
+    fn depth_range(&self) -> (f32, f32) {
+        (0.1, 1000.0)
+    }
 }
 
 /// Camera configuration for orthographic projection
@@ -231,6 +236,10 @@ impl CameraProjection for Camera {
     fn calculate_depth(&self, point: Vector3) -> f32 {
         Camera::calculate_depth(self, point)
     }
+
+    fn depth_range(&self) -> (f32, f32) {
+        (self.near, self.far)
+    }
 }
 
 /// Camera configuration for perspective projection
@@ -376,6 +385,10 @@ impl CameraProjection for PerspectiveCamera {
 
     fn calculate_depth(&self, point: Vector3) -> f32 {
         PerspectiveCamera::calculate_depth(self, point)
+    }
+
+    fn depth_range(&self) -> (f32, f32) {
+        (self.near, self.far)
     }
 }
 

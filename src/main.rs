@@ -107,6 +107,10 @@ struct Args {
     /// Camera preset to use for rendering
     #[arg(long, value_enum)]
     camera: Option<CameraPreset>,
+
+    /// Rendering backend (auto, cpu, gpu)
+    #[arg(long, value_enum, default_value = "auto")]
+    backend: RenderBackendMode,
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -127,6 +131,13 @@ enum CameraPreset {
     Headshot,
     IsometricHead,
     PlayerBust,
+}
+
+#[derive(Clone, Debug, ValueEnum)]
+enum RenderBackendMode {
+    Auto,
+    Cpu,
+    Gpu,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -321,6 +332,7 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
     let output_size = args.size.unwrap_or(1024).max(1);
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
+    let render_config = render_config_from_args(args);
 
     log_info!("=== Hytale Body Renderer ===");
     log_info!("");
@@ -381,11 +393,12 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
         let view = &views[0];
         vec![(
             view.name.clone(),
-            renderer.render(
+            renderer.render_with_config(
                 view.camera.as_ref(),
                 render_size,
                 render_size,
                 &player_texture_path,
+                render_config,
             )?,
         )]
     } else {
@@ -395,10 +408,17 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
                 let camera = Arc::clone(&view.camera);
                 let name = view.name.clone();
                 let texture_path = player_texture_path.clone();
+                let config = render_config;
                 let renderer_ref = &renderer;
                 handles.push(scope.spawn(move || {
                     renderer_ref
-                        .render(camera.as_ref(), render_size, render_size, &texture_path)
+                        .render_with_config(
+                            camera.as_ref(),
+                            render_size,
+                            render_size,
+                            &texture_path,
+                            config,
+                        )
                         .map(|image| (name, image))
                 }));
             }
@@ -491,6 +511,7 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
     let output_size = args.size.unwrap_or(512).max(1);
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
+    let render_config = render_config_from_args(args);
     let worker_count = resolve_workers(args.workers);
     let encode_workers = args.encode_workers;
     let batch_mode = args.animations_dir.is_some();
@@ -665,13 +686,14 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
                             break;
                         }
 
-                        let frame_image = match renderer::render_scene_tinted(
+                        let frame_image = match renderer::render_scene_tinted_with_config(
                             &renderer.faces,
                             &base_texture,
                             camera.as_ref(),
                             render_size,
                             render_size,
                             &renderer.tint_config,
+                            render_config,
                         ) {
                             Ok(image) => image,
                             Err(error) => {
@@ -774,6 +796,16 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn render_config_from_args(args: &Args) -> renderer::RenderConfig {
+    let mut config = renderer::RenderConfig::default();
+    config.backend = match args.backend {
+        RenderBackendMode::Auto => renderer::RenderBackend::Auto,
+        RenderBackendMode::Cpu => renderer::RenderBackend::Cpu,
+        RenderBackendMode::Gpu => renderer::RenderBackend::Gpu,
+    };
+    config
 }
 
 fn main() -> Result<()> {

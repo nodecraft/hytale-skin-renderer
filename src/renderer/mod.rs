@@ -7,12 +7,36 @@ mod clip;
 mod config;
 mod debug;
 mod face;
+#[cfg(feature = "gpu")]
+mod gpu;
+#[cfg(not(feature = "gpu"))]
+mod gpu {
+    use crate::error::{Error, Result};
+    use crate::renderer::config::{RenderConfig, TintConfig};
+    use crate::renderer::debug::RenderFace;
+    use crate::texture::Texture;
+    use image::RgbaImage;
+
+    pub(crate) fn render_scene_gpu(
+        _render_faces: &[RenderFace],
+        _texture: &Texture,
+        _output_width: u32,
+        _output_height: u32,
+        _tint_config: Option<&TintConfig>,
+        _config: RenderConfig,
+        _depth_range: (f32, f32),
+    ) -> Result<RgbaImage> {
+        Err(Error::Parse(
+            "GPU renderer not enabled (compile with --features gpu)".to_string(),
+        ))
+    }
+}
 mod math;
 mod postprocess;
 mod rasterizer;
 
 // Re-export public API
-pub use config::{LightConfig, RenderConfig, TintConfig};
+pub use config::{LightConfig, RenderBackend, RenderConfig, TintConfig};
 
 use crate::camera::CameraProjection;
 use crate::error::Result;
@@ -166,27 +190,12 @@ pub fn render_scene_with_shape_debug(
     )
 }
 
-/// Internal render function supporting both tinted and non-tinted rendering
-///
-/// Uses a per-pixel depth buffer (z-buffer) for accurate depth testing.
-/// Faces can be rendered in any order - the z-buffer ensures correct visibility.
-fn render_scene_internal(
+fn build_render_faces(
     faces: &[RenderableFace],
-    texture: &Texture,
     camera: &dyn CameraProjection,
     output_width: u32,
     output_height: u32,
-    debug_mode: bool,
-    tint_config: Option<&TintConfig>,
-    config: RenderConfig,
-) -> Result<RgbaImage> {
-    let mut image = RgbaImage::new(output_width, output_height);
-
-    // Create depth buffer initialized to maximum depth (far plane)
-    // Using a 1D vector with 2D indexing for better cache performance
-    let mut depth_buffer = vec![f32::MAX; (output_width * output_height) as usize];
-
-    // Project all faces to screen space
+) -> Vec<RenderFace> {
     let mut render_faces: Vec<RenderFace> = Vec::with_capacity(faces.len());
 
     // Track unique parts to assign part indices for debug coloring
@@ -324,6 +333,62 @@ fn render_scene_internal(
             }
         }
     }
+
+    render_faces
+}
+
+/// Internal render function supporting both tinted and non-tinted rendering
+///
+/// Uses a per-pixel depth buffer (z-buffer) for accurate depth testing.
+/// Faces can be rendered in any order - the z-buffer ensures correct visibility.
+fn render_scene_internal(
+    faces: &[RenderableFace],
+    texture: &Texture,
+    camera: &dyn CameraProjection,
+    output_width: u32,
+    output_height: u32,
+    debug_mode: bool,
+    tint_config: Option<&TintConfig>,
+    config: RenderConfig,
+) -> Result<RgbaImage> {
+    let render_faces = build_render_faces(faces, camera, output_width, output_height);
+
+    if !debug_mode {
+        match config.backend {
+            RenderBackend::Gpu => {
+                return gpu::render_scene_gpu(
+                    &render_faces,
+                    texture,
+                    output_width,
+                    output_height,
+                    tint_config,
+                    config,
+                    camera.depth_range(),
+                );
+            }
+            RenderBackend::Auto => match gpu::render_scene_gpu(
+                &render_faces,
+                texture,
+                output_width,
+                output_height,
+                tint_config,
+                config,
+                camera.depth_range(),
+            ) {
+                Ok(image) => return Ok(image),
+                Err(error) => {
+                    crate::log_warn!("GPU renderer unavailable: {}", error);
+                }
+            },
+            RenderBackend::Cpu => {}
+        }
+    }
+
+    let mut image = RgbaImage::new(output_width, output_height);
+
+    // Create depth buffer initialized to maximum depth (far plane)
+    // Using a 1D vector with 2D indexing for better cache performance
+    let mut depth_buffer = vec![f32::MAX; (output_width * output_height) as usize];
 
     // Render each face
     for render_face in &render_faces {
