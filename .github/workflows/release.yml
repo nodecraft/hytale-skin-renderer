@@ -182,8 +182,10 @@ jobs:
           name: hytale-skin-renderer-${{ matrix.target }}-gpu
           path: dist/hytale-skin-renderer-${{ matrix.target }}-gpu.tar.gz
       - name: Publish GitHub release assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v2.5.0
         with:
           name: Release ${{ github.ref_name }}
           generate_release_notes: true
+          append_body: false # Just let whatever finishes last define the body
+          draft: true
           files: dist/hytale-skin-renderer-${{ matrix.target }}-gpu.tar.gz

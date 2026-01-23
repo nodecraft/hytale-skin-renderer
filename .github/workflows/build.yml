@@ -7,8 +7,30 @@ on:
   workflow_dispatch:
 
 jobs:
+  check-skip:
+    runs-on: ubuntu-latest
+    outputs:
+      should_skip: ${{ steps.skip_check.outputs.should_skip }}
+    steps:
+      - name: Check for skip keywords
+        id: skip_check
+        shell: bash
+        run: |
+          COMMIT_MSG="${{ github.event.head_commit.message }}"
+          if [[ "$COMMIT_MSG" =~ \[ci\ skip\] ]] || \
+             [[ "$COMMIT_MSG" =~ \[skip\ ci\] ]] || \
+             [[ "$COMMIT_MSG" =~ \[no\ ci\] ]] || \
+             [[ "$COMMIT_MSG" =~ \[skip\ build\] ]]; then
+            echo "should_skip=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping CI due to commit message keyword"
+          else
+            echo "should_skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     runs-on: ubuntu-latest
+    needs: check-skip
+    if: needs.check-skip.outputs.should_skip != 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,7 +51,8 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    needs: test
+    needs: [check-skip, test]
+    if: needs.check-skip.outputs.should_skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -114,7 +137,8 @@ jobs:
   build-gpu:
     name: build-gpu (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    needs: test
+    needs: [check-skip, test]
+    if: needs.check-skip.outputs.should_skip != 'true'
     strategy:
       fail-fast: false
       matrix:
