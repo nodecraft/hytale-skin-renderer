@@ -44,15 +44,20 @@ pub fn sample_animation(animation: &BlockyAnimation, frame: f32) -> AnimationPos
     let mut pose = AnimationPose::new();
     let duration = animation.duration as f32;
 
-    // Wrap frame for looping
-    let wrapped_frame = if animation.duration > 0 {
+    // Wrap frame for looping unless hold_last_keyframe is set
+    let wrapped_frame = if animation.duration > 0 && !animation.hold_last_keyframe {
         frame % duration
     } else {
-        0.0
+        frame
     };
 
     for (node_name, node_anim) in &animation.node_animations {
-        let node_pose = sample_node_animation(node_anim, wrapped_frame, duration);
+        let node_pose = sample_node_animation(
+            node_anim,
+            wrapped_frame,
+            duration,
+            animation.hold_last_keyframe,
+        );
 
         if node_pose.position_delta.is_some() || node_pose.orientation_delta.is_some() {
             pose.node_poses.insert(node_name.clone(), node_pose);
@@ -62,10 +67,25 @@ pub fn sample_animation(animation: &BlockyAnimation, frame: f32) -> AnimationPos
     pose
 }
 
-fn sample_node_animation(node_anim: &NodeAnimation, frame: f32, duration: f32) -> NodePose {
+fn sample_node_animation(
+    node_anim: &NodeAnimation,
+    frame: f32,
+    duration: f32,
+    hold_last_keyframe: bool,
+) -> NodePose {
     NodePose {
-        position_delta: sample_position_keyframes(&node_anim.position, frame, duration),
-        orientation_delta: sample_orientation_keyframes(&node_anim.orientation, frame, duration),
+        position_delta: sample_position_keyframes(
+            &node_anim.position,
+            frame,
+            duration,
+            hold_last_keyframe,
+        ),
+        orientation_delta: sample_orientation_keyframes(
+            &node_anim.orientation,
+            frame,
+            duration,
+            hold_last_keyframe,
+        ),
     }
 }
 
@@ -73,13 +93,19 @@ fn sample_position_keyframes(
     keyframes: &[PositionKeyframe],
     frame: f32,
     duration: f32,
+    hold_last_keyframe: bool,
 ) -> Option<Vector3> {
     if keyframes.is_empty() {
         return None;
     }
 
-    let (before, after, is_wrapped) =
-        find_surrounding_keyframes_with_wrap(keyframes, frame, duration, |kf| kf.time as f32);
+    let (before, after, is_wrapped) = find_surrounding_keyframes_with_wrap(
+        keyframes,
+        frame,
+        duration,
+        hold_last_keyframe,
+        |kf| kf.time as f32,
+    );
 
     match (before, after) {
         (Some(kf), None) | (None, Some(kf)) => Some(kf.delta),
@@ -102,13 +128,19 @@ fn sample_orientation_keyframes(
     keyframes: &[OrientationKeyframe],
     frame: f32,
     duration: f32,
+    hold_last_keyframe: bool,
 ) -> Option<Quaternion> {
     if keyframes.is_empty() {
         return None;
     }
 
-    let (before, after, is_wrapped) =
-        find_surrounding_keyframes_with_wrap(keyframes, frame, duration, |kf| kf.time as f32);
+    let (before, after, is_wrapped) = find_surrounding_keyframes_with_wrap(
+        keyframes,
+        frame,
+        duration,
+        hold_last_keyframe,
+        |kf| kf.time as f32,
+    );
 
     match (before, after) {
         (Some(kf), None) | (None, Some(kf)) => Some(kf.delta),
@@ -132,6 +164,7 @@ fn find_surrounding_keyframes_with_wrap<T, F>(
     keyframes: &[T],
     time: f32,
     _duration: f32,
+    hold_last_keyframe: bool,
     get_time: F,
 ) -> (Option<&T>, Option<&T>, bool)
 where
@@ -160,9 +193,15 @@ where
 
     // Handle wrap-around regions
     if time < first_time {
+        if hold_last_keyframe {
+            return (None, first_kf, false);
+        }
         return (last_kf, first_kf, true);
     }
     if time > last_time {
+        if hold_last_keyframe {
+            return (last_kf, None, false);
+        }
         return (last_kf, first_kf, true);
     }
 
@@ -183,10 +222,10 @@ where
     }
 
     if before.is_some() && after.is_none() {
-        return (last_kf, first_kf, true);
+        return (before, None, false);
     }
     if after.is_some() && before.is_none() {
-        return (last_kf, first_kf, true);
+        return (None, after, false);
     }
 
     (before, after, false)
@@ -403,6 +442,62 @@ mod tests {
         let orient = node_pose.orientation_delta.unwrap();
         assert_eq!(orient.w, 1.0);
         assert_eq!(orient.x, 0.0);
+    }
+
+    #[test]
+    fn test_wraps_before_first_keyframe() {
+        let json = r#"
+        {
+            "duration": 60,
+            "nodeAnimations": {
+                "Test": {
+                    "position": [
+                        { "time": 10, "delta": { "x": 1, "y": 0, "z": 0 }, "interpolationType": "linear" },
+                        { "time": 50, "delta": { "x": 5, "y": 0, "z": 0 }, "interpolationType": "linear" }
+                    ],
+                    "orientation": [],
+                    "shapeStretch": [],
+                    "shapeVisible": [],
+                    "shapeUvOffset": []
+                }
+            }
+        }
+        "#;
+        let anim = parse_blockyanim(json).unwrap();
+
+        let pose = sample_animation(&anim, 0.0);
+        let node_pose = pose.get("Test").unwrap();
+        let pos = node_pose.position_delta.unwrap();
+        assert!(pos.x > 1.0);
+        assert!(pos.x < 5.0);
+    }
+
+    #[test]
+    fn test_hold_last_keyframe_stops_wrapping() {
+        let json = r#"
+        {
+            "duration": 60,
+            "holdLastKeyframe": true,
+            "nodeAnimations": {
+                "Test": {
+                    "position": [
+                        { "time": 10, "delta": { "x": 1, "y": 0, "z": 0 }, "interpolationType": "linear" },
+                        { "time": 50, "delta": { "x": 5, "y": 0, "z": 0 }, "interpolationType": "linear" }
+                    ],
+                    "orientation": [],
+                    "shapeStretch": [],
+                    "shapeVisible": [],
+                    "shapeUvOffset": []
+                }
+            }
+        }
+        "#;
+        let anim = parse_blockyanim(json).unwrap();
+
+        let pose = sample_animation(&anim, 70.0);
+        let node_pose = pose.get("Test").unwrap();
+        let pos = node_pose.position_delta.unwrap();
+        assert!((pos.x - 5.0).abs() < 0.01);
     }
 
     #[test]
