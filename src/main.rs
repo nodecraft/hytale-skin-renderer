@@ -2,7 +2,6 @@
 
 use clap::{Parser, ValueEnum};
 use hytale_skin_renderer::*;
-use image::imageops::FilterType;
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -332,7 +331,10 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
     let output_size = args.size.unwrap_or(1024).max(1);
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
-    let render_config = render_config_from_args(args);
+    let mut render_config = render_config_from_args(args);
+    if supersample > 1 {
+        render_config.final_output_size = Some((output_size, output_size));
+    }
 
     log_info!("=== Hytale Body Renderer ===");
     log_info!("");
@@ -435,11 +437,6 @@ fn run_body_pipeline(args: &Args) -> Result<()> {
         let output_path =
             resolve_body_output_path(&output_template, &view_name, requires_template)?;
         ensure_parent_dir(&output_path)?;
-        let image = if supersample > 1 {
-            image::imageops::resize(&image, output_size, output_size, FilterType::CatmullRom)
-        } else {
-            image
-        };
         log_info!("Saving output to {:?}", output_path);
         output::export_png(&image, &output_path)?;
     }
@@ -511,7 +508,10 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
     let output_size = args.size.unwrap_or(512).max(1);
     let supersample = args.supersample.max(1);
     let render_size = output_size.checked_mul(supersample).unwrap_or(output_size);
-    let render_config = render_config_from_args(args);
+    let mut render_config = render_config_from_args(args);
+    if supersample > 1 {
+        render_config.final_output_size = Some((output_size, output_size));
+    }
     let worker_count = resolve_workers(args.workers);
     let encode_workers = args.encode_workers;
     let batch_mode = args.animations_dir.is_some();
@@ -702,17 +702,6 @@ fn run_animation_pipeline(args: &Args, output: AnimationOutput) -> Result<()> {
                                 break;
                             }
                         };
-                        let frame_image = if supersample > 1 {
-                            image::imageops::resize(
-                                &frame_image,
-                                output_size,
-                                output_size,
-                                FilterType::CatmullRom,
-                            )
-                        } else {
-                            frame_image
-                        };
-
                         if tx.send(Ok((index, frame_image))).is_err() {
                             break;
                         }
@@ -810,9 +799,10 @@ fn render_config_from_args(args: &Args) -> renderer::RenderConfig {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    match args.pipeline {
+    let result = match args.pipeline {
         Pipeline::Body => run_body_pipeline(&args),
         Pipeline::Gif => run_animation_pipeline(&args, AnimationOutput::Gif),
         Pipeline::Webm => run_animation_pipeline(&args, AnimationOutput::Webm),
-    }
+    };
+    result
 }

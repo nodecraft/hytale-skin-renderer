@@ -202,6 +202,8 @@ pub struct RenderConfig {
     pub light_config: LightConfig,
     /// Rendering backend selection
     pub backend: RenderBackend,
+    /// Optional final output size for downscaling after render
+    pub final_output_size: Option<(u32, u32)>,
 }
 
 impl Default for RenderConfig {
@@ -211,6 +213,7 @@ impl Default for RenderConfig {
             blur_amount: 0.0,          // No blur by default
             light_config: LightConfig::default(), // Use default Minecraft-style lighting
             backend: RenderBackend::Auto,
+            final_output_size: None,
         }
     }
 }

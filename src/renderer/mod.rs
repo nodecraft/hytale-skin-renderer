@@ -43,6 +43,7 @@ use crate::error::Result;
 use crate::geometry::Face;
 use crate::models::Vector3;
 use crate::texture::Texture;
+use image::imageops::FilterType;
 use image::RgbaImage;
 use std::sync::Arc;
 
@@ -408,5 +409,19 @@ fn render_scene_internal(
         }
     }
 
-    Ok(image)
+    Ok(apply_final_output_size(image, config))
+}
+
+fn apply_final_output_size(image: RgbaImage, config: RenderConfig) -> RgbaImage {
+    if let Some((target_width, target_height)) = config.final_output_size {
+        if image.width() != target_width || image.height() != target_height {
+            return image::imageops::resize(
+                &image,
+                target_width,
+                target_height,
+                FilterType::CatmullRom,
+            );
+        }
+    }
+    image
 }

@@ -5,7 +5,10 @@ use crate::renderer::debug::RenderFace;
 use crate::texture::{transform_uv_coords, Texture, TintGradient};
 use bytemuck::{Pod, Zeroable};
 use image::RgbaImage;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock};
 use wgpu::util::DeviceExt;
 
 const GRADIENT_WIDTH: u32 = 256;
@@ -40,6 +43,26 @@ impl GpuVertex {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct DownscaleVertex {
+    position: [f32; 2],
+    uv: [f32; 2],
+}
+
+const DOWNSCALE_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+    wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2];
+
+impl DownscaleVertex {
+    fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<DownscaleVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &DOWNSCALE_VERTEX_ATTRIBUTES,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct ShaderConfig {
     texture_width: f32,
     texture_height: f32,
@@ -52,6 +75,58 @@ struct ShaderConfig {
     _pad1: [f32; 2],
 }
 
+struct CachedTexture {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+struct GradientCache {
+    hash: u64,
+    rows: u32,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+struct RenderCache {
+    width: u32,
+    height: u32,
+    render_texture: wgpu::Texture,
+    render_view: wgpu::TextureView,
+    _depth_texture: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+}
+
+struct ReadbackCache {
+    width: u32,
+    height: u32,
+    output_texture: Option<wgpu::Texture>,
+    output_view: Option<wgpu::TextureView>,
+    output_buffer: wgpu::Buffer,
+    padded_bytes_per_row: u32,
+}
+
+struct GpuRenderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    gradient_cache: Option<GradientCache>,
+    render_cache: Option<RenderCache>,
+    readback_cache: Option<ReadbackCache>,
+    texture_cache: HashMap<usize, CachedTexture>,
+    downscale_pipeline: DownscalePipeline,
+}
+
+struct DownscalePipeline {
+    pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    vertex_buffer: wgpu::Buffer,
+    vertex_count: u32,
+}
+
 struct TextureBatch<'a> {
     texture: &'a Texture,
     vertices: Vec<GpuVertex>,
@@ -61,8 +136,422 @@ struct GpuBatch {
     vertex_buffer: wgpu::Buffer,
     vertex_count: u32,
     bind_group: wgpu::BindGroup,
-    _texture: wgpu::Texture,
     _uniform_buffer: wgpu::Buffer,
+}
+
+impl GpuRenderer {
+    fn new() -> Result<Self> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .ok_or_else(|| Error::Parse("No compatible GPU adapter found".to_string()))?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("gpu-renderer-device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+            },
+            None,
+        ))
+        .map_err(|e| Error::Parse(format!("Failed to create GPU device: {}", e)))?;
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu-renderer-shader"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_SOURCE.into()),
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gpu-renderer-bind-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gpu-renderer-pipeline-layout"),
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("gpu-renderer-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "vs_main",
+                buffers: &[GpuVertex::layout()],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+        });
+
+        let downscale_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu-downscale-shader"),
+            source: wgpu::ShaderSource::Wgsl(DOWNSCALE_SHADER.into()),
+        });
+
+        let downscale_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("gpu-downscale-bind-layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            multisampled: false,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
+        let downscale_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("gpu-downscale-pipeline-layout"),
+                bind_group_layouts: &[&downscale_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+
+        let downscale_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("gpu-downscale-pipeline"),
+            layout: Some(&downscale_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &downscale_shader,
+                entry_point: "vs_main",
+                buffers: &[DownscaleVertex::layout()],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &downscale_shader,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+        });
+
+        let downscale_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gpu-downscale-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let downscale_vertices = [
+            DownscaleVertex {
+                position: [-1.0, -1.0],
+                uv: [0.0, 1.0],
+            },
+            DownscaleVertex {
+                position: [1.0, -1.0],
+                uv: [1.0, 1.0],
+            },
+            DownscaleVertex {
+                position: [-1.0, 1.0],
+                uv: [0.0, 0.0],
+            },
+            DownscaleVertex {
+                position: [-1.0, 1.0],
+                uv: [0.0, 0.0],
+            },
+            DownscaleVertex {
+                position: [1.0, -1.0],
+                uv: [1.0, 1.0],
+            },
+            DownscaleVertex {
+                position: [1.0, 1.0],
+                uv: [1.0, 0.0],
+            },
+        ];
+        let downscale_vertex_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("gpu-downscale-vertex-buffer"),
+                contents: bytemuck::cast_slice(&downscale_vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+
+        Ok(Self {
+            device,
+            queue,
+            pipeline,
+            bind_group_layout,
+            gradient_cache: None,
+            render_cache: None,
+            readback_cache: None,
+            texture_cache: HashMap::new(),
+            downscale_pipeline: DownscalePipeline {
+                pipeline: downscale_pipeline,
+                bind_group_layout: downscale_bind_group_layout,
+                sampler: downscale_sampler,
+                vertex_buffer: downscale_vertex_buffer,
+                vertex_count: downscale_vertices.len() as u32,
+            },
+        })
+    }
+
+    fn ensure_gradient(&mut self, gradient_data: &[u8], rows: u32) -> Result<()> {
+        let rows = rows.max(1);
+        let hash = hash_gradient_data(gradient_data, rows);
+        if let Some(cache) = &self.gradient_cache {
+            if cache.hash == hash && cache.rows == rows {
+                return Ok(());
+            }
+        }
+
+        let texture = upload_texture(
+            &self.device,
+            &self.queue,
+            "tint-gradient",
+            GRADIENT_WIDTH,
+            rows,
+            gradient_data,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.gradient_cache = Some(GradientCache {
+            hash,
+            rows,
+            _texture: texture,
+            view,
+        });
+        Ok(())
+    }
+
+    fn ensure_texture(&mut self, texture: &Texture) -> Result<usize> {
+        let key = texture as *const Texture as usize;
+        let (width, height) = texture.dimensions();
+        let needs_upload = match self.texture_cache.get(&key) {
+            Some(cache) => cache.width != width || cache.height != height,
+            None => true,
+        };
+
+        if needs_upload {
+            let texture_image = texture.to_rgba8();
+            let texture_data = texture_image.into_raw();
+            let gpu_texture = upload_texture(
+                &self.device,
+                &self.queue,
+                "gpu-renderer-texture",
+                width,
+                height,
+                &texture_data,
+            );
+            let view = gpu_texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.texture_cache.insert(
+                key,
+                CachedTexture {
+                    _texture: gpu_texture,
+                    view,
+                    width,
+                    height,
+                },
+            );
+        }
+        Ok(key)
+    }
+
+    fn ensure_render_cache(&mut self, width: u32, height: u32) -> Result<()> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let needs_rebuild = match self.render_cache.as_ref() {
+            Some(cache) => cache.width != width || cache.height != height,
+            None => true,
+        };
+
+        if needs_rebuild {
+            let render_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("gpu-renderer-render"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let render_view = render_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+            let depth_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("gpu-renderer-depth"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+            self.render_cache = Some(RenderCache {
+                width,
+                height,
+                render_texture,
+                render_view,
+                _depth_texture: depth_texture,
+                depth_view,
+            });
+        }
+        Ok(())
+    }
+
+    fn ensure_readback_cache(
+        &mut self,
+        width: u32,
+        height: u32,
+        needs_output_texture: bool,
+    ) -> Result<()> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let needs_rebuild = match self.readback_cache.as_ref() {
+            Some(cache) => {
+                cache.width != width
+                    || cache.height != height
+                    || cache.output_texture.is_some() != needs_output_texture
+            }
+            None => true,
+        };
+
+        if needs_rebuild {
+            let output_texture = if needs_output_texture {
+                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("gpu-renderer-output"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                Some(texture)
+            } else {
+                None
+            };
+            let output_view = output_texture
+                .as_ref()
+                .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
+
+            let (output_buffer, padded_bytes_per_row) =
+                create_output_buffer(&self.device, width, height);
+
+            self.readback_cache = Some(ReadbackCache {
+                width,
+                height,
+                output_texture,
+                output_view,
+                output_buffer,
+                padded_bytes_per_row,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn gpu_renderer() -> Result<std::sync::MutexGuard<'static, GpuRenderer>> {
+    static GPU_RENDERER: OnceLock<Mutex<GpuRenderer>> = OnceLock::new();
+    if GPU_RENDERER.get().is_none() {
+        let renderer = GpuRenderer::new()?;
+        let _ = GPU_RENDERER.set(Mutex::new(renderer));
+    }
+    let renderer = GPU_RENDERER
+        .get()
+        .ok_or_else(|| Error::Parse("GPU renderer initialization failed".to_string()))?;
+    renderer
+        .lock()
+        .map_err(|_| Error::Parse("GPU renderer lock poisoned".to_string()))
 }
 
 pub(crate) fn render_scene_gpu(
@@ -224,165 +713,32 @@ pub(crate) fn render_scene_gpu(
     let gradient_data = build_gradient_texture_data(&gradients);
     let gradient_rows = gradient_rows(gradients.len());
 
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }))
-    .ok_or_else(|| Error::Parse("No compatible GPU adapter found".to_string()))?;
-
-    let (device, queue) = pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("gpu-renderer-device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
-        },
-        None,
-    ))
-    .map_err(|e| Error::Parse(format!("Failed to create GPU device: {}", e)))?;
-
-    let gradient_texture = upload_texture(
-        &device,
-        &queue,
-        "tint-gradient",
-        GRADIENT_WIDTH,
-        gradient_rows,
-        &gradient_data,
-    );
-    let gradient_view = gradient_texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("gpu-renderer-shader"),
-        source: wgpu::ShaderSource::Wgsl(SHADER_SOURCE.into()),
-    });
-
-    let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("gpu-renderer-bind-layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    multisampled: false,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    multisampled: false,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ],
-    });
-
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("gpu-renderer-pipeline-layout"),
-        bind_group_layouts: &[&bind_group_layout],
-        push_constant_ranges: &[],
-    });
-
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("gpu-renderer-pipeline"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: "vs_main",
-            buffers: &[GpuVertex::layout()],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: "fs_main",
-            targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            strip_index_format: None,
-            front_face: wgpu::FrontFace::Ccw,
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::Less,
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        multisample: wgpu::MultisampleState::default(),
-        multiview: None,
-    });
-
-    let output_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("gpu-renderer-output"),
-        size: wgpu::Extent3d {
-            width: output_width.max(1),
-            height: output_height.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let output_view = output_texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-    let depth_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("gpu-renderer-depth"),
-        size: wgpu::Extent3d {
-            width: output_width.max(1),
-            height: output_height.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut renderer = gpu_renderer()?;
+    renderer.ensure_gradient(&gradient_data, gradient_rows)?;
+    let target_size = config
+        .final_output_size
+        .unwrap_or((output_width, output_height));
+    let needs_downscale = target_size.0 != output_width || target_size.1 != output_height;
+    renderer.ensure_render_cache(output_width, output_height)?;
+    renderer.ensure_readback_cache(target_size.0, target_size.1, needs_downscale)?;
 
     let mut gpu_batches = Vec::new();
     for batch in texture_batches.into_iter() {
         if batch.vertices.is_empty() {
             continue;
         }
-        let texture_image = batch.texture.to_rgba8();
-        let (texture_width, texture_height) = batch.texture.dimensions();
-        let texture_data = texture_image.into_raw();
-        let texture = upload_texture(
-            &device,
-            &queue,
-            "gpu-renderer-texture",
-            texture_width,
-            texture_height,
-            &texture_data,
-        );
-        let texture_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let texture_key = renderer.ensure_texture(batch.texture)?;
+        let (texture_view, texture_width, texture_height, gradient_view) = {
+            let cache = renderer
+                .texture_cache
+                .get(&texture_key)
+                .ok_or_else(|| Error::Parse("GPU texture cache missing".to_string()))?;
+            let gradient = renderer
+                .gradient_cache
+                .as_ref()
+                .ok_or_else(|| Error::Parse("GPU gradient cache missing".to_string()))?;
+            (&cache.view, cache.width, cache.height, &gradient.view)
+        };
 
         let shader_config = ShaderConfig {
             texture_width: texture_width as f32,
@@ -400,42 +756,48 @@ pub(crate) fn render_scene_gpu(
             _pad1: [0.0, 0.0],
         };
 
-        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("gpu-renderer-uniforms"),
-            contents: bytemuck::bytes_of(&shader_config),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let uniform_buffer =
+            renderer
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("gpu-renderer-uniforms"),
+                    contents: bytemuck::bytes_of(&shader_config),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gpu-renderer-bind-group"),
-            layout: &bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&texture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&gradient_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: uniform_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let bind_group = renderer
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gpu-renderer-bind-group"),
+                layout: &renderer.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(texture_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(gradient_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: uniform_buffer.as_entire_binding(),
+                    },
+                ],
+            });
 
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("gpu-renderer-vertex-buffer"),
-            contents: bytemuck::cast_slice(&batch.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let vertex_buffer = renderer
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("gpu-renderer-vertex-buffer"),
+                contents: bytemuck::cast_slice(&batch.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
 
         gpu_batches.push(GpuBatch {
             vertex_buffer,
             vertex_count: batch.vertices.len() as u32,
             bind_group,
-            _texture: texture,
             _uniform_buffer: uniform_buffer,
         });
     }
@@ -444,9 +806,20 @@ pub(crate) fn render_scene_gpu(
         return Ok(RgbaImage::new(output_width, output_height));
     }
 
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("gpu-renderer-encoder"),
-    });
+    let render_cache = renderer
+        .render_cache
+        .as_ref()
+        .ok_or_else(|| Error::Parse("GPU render cache missing".to_string()))?;
+    let readback_cache = renderer
+        .readback_cache
+        .as_ref()
+        .ok_or_else(|| Error::Parse("GPU readback cache missing".to_string()))?;
+
+    let mut encoder = renderer
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gpu-renderer-encoder"),
+        });
 
     let mut first_pass = true;
     for batch in &gpu_batches {
@@ -475,19 +848,19 @@ pub(crate) fn render_scene_gpu(
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("gpu-renderer-pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &output_view,
+                view: &render_cache.render_view,
                 resolve_target: None,
                 ops: color_ops,
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth_view,
+                view: &render_cache.depth_view,
                 depth_ops: Some(depth_ops),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        render_pass.set_pipeline(&pipeline);
+        render_pass.set_pipeline(&renderer.pipeline);
         render_pass.set_bind_group(0, &batch.bind_group, &[]);
         render_pass.set_vertex_buffer(0, batch.vertex_buffer.slice(..));
         render_pass.draw(0..batch.vertex_count, 0..1);
@@ -495,17 +868,76 @@ pub(crate) fn render_scene_gpu(
         first_pass = false;
     }
 
-    let output_buffer = create_output_buffer(&device, output_width, output_height);
+    if needs_downscale {
+        let output_view = readback_cache
+            .output_view
+            .as_ref()
+            .ok_or_else(|| Error::Parse("GPU output view missing".to_string()))?;
+        let downscale_bind_group = renderer
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gpu-downscale-bind-group"),
+                layout: &renderer.downscale_pipeline.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&render_cache.render_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(
+                            &renderer.downscale_pipeline.sampler,
+                        ),
+                    },
+                ],
+            });
+        let mut downscale_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("gpu-downscale-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: output_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        downscale_pass.set_pipeline(&renderer.downscale_pipeline.pipeline);
+        downscale_pass.set_bind_group(0, &downscale_bind_group, &[]);
+        downscale_pass.set_vertex_buffer(0, renderer.downscale_pipeline.vertex_buffer.slice(..));
+        downscale_pass.draw(0..renderer.downscale_pipeline.vertex_count, 0..1);
+        drop(downscale_pass);
+    }
+
+    let readback_texture = if needs_downscale {
+        readback_cache
+            .output_texture
+            .as_ref()
+            .ok_or_else(|| Error::Parse("GPU output texture missing".to_string()))?
+    } else {
+        &render_cache.render_texture
+    };
+
     copy_output_to_buffer(
         &mut encoder,
-        &output_texture,
-        &output_buffer,
-        output_width,
-        output_height,
+        readback_texture,
+        &readback_cache.output_buffer,
+        target_size.0,
+        target_size.1,
+        readback_cache.padded_bytes_per_row,
     );
-    queue.submit(Some(encoder.finish()));
+    renderer.queue.submit(Some(encoder.finish()));
 
-    read_output_buffer(&device, &output_buffer, output_width, output_height)
+    read_output_buffer(
+        &renderer.device,
+        &readback_cache.output_buffer,
+        target_size.0,
+        target_size.1,
+        readback_cache.padded_bytes_per_row,
+    )
 }
 
 fn sanitize_depth_range(depth_range: (f32, f32)) -> (f32, f32) {
@@ -534,6 +966,13 @@ fn register_gradient(
 
 fn gradient_rows(gradient_count: usize) -> u32 {
     gradient_count.max(1) as u32
+}
+
+fn hash_gradient_data(data: &[u8], rows: u32) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    rows.hash(&mut hasher);
+    data.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn build_gradient_texture_data(gradients: &[TintGradient]) -> Vec<u8> {
@@ -629,18 +1068,23 @@ fn pad_texture_data(width: u32, height: u32, data: &[u8]) -> (u32, Vec<u8>) {
     (padded_bytes_per_row, padded)
 }
 
-fn create_output_buffer(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Buffer {
+fn padded_bytes_per_row(width: u32) -> u32 {
     let bytes_per_pixel = 4u32;
     let unpadded_bytes_per_row = width.max(1) * bytes_per_pixel;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
+    ((unpadded_bytes_per_row + align - 1) / align) * align
+}
+
+fn create_output_buffer(device: &wgpu::Device, width: u32, height: u32) -> (wgpu::Buffer, u32) {
+    let padded_bytes_per_row = padded_bytes_per_row(width);
     let size = padded_bytes_per_row as u64 * height.max(1) as u64;
-    device.create_buffer(&wgpu::BufferDescriptor {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("gpu-renderer-output-buffer"),
         size,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
-    })
+    });
+    (buffer, padded_bytes_per_row)
 }
 
 fn copy_output_to_buffer(
@@ -649,11 +1093,8 @@ fn copy_output_to_buffer(
     buffer: &wgpu::Buffer,
     width: u32,
     height: u32,
+    padded_bytes_per_row: u32,
 ) {
-    let bytes_per_pixel = 4u32;
-    let unpadded_bytes_per_row = width.max(1) * bytes_per_pixel;
-    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
     encoder.copy_texture_to_buffer(
         wgpu::ImageCopyTexture {
             texture,
@@ -682,11 +1123,11 @@ fn read_output_buffer(
     buffer: &wgpu::Buffer,
     width: u32,
     height: u32,
+    padded_bytes_per_row: u32,
 ) -> Result<RgbaImage> {
     let bytes_per_pixel = 4usize;
     let unpadded_bytes_per_row = width.max(1) as usize * bytes_per_pixel;
-    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
-    let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
+    let padded_bytes_per_row = padded_bytes_per_row as usize;
     let buffer_slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -837,5 +1278,33 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     let tinted = apply_tint(base, input.tint_index);
     return apply_lighting(tinted, input.normal);
+}
+"#;
+
+const DOWNSCALE_SHADER: &str = r#"
+struct VertexInput {
+    @location(0) position: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@group(0) @binding(0) var source_texture: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+
+@vertex
+fn vs_main(input: VertexInput) -> VertexOutput {
+    var output: VertexOutput;
+    output.position = vec4<f32>(input.position, 0.0, 1.0);
+    output.uv = input.uv;
+    return output;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    return textureSample(source_texture, source_sampler, input.uv);
 }
 "#;
