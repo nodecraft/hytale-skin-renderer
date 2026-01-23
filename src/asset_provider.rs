@@ -110,7 +110,7 @@ impl AssetProvider for ZipAssetProvider {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct FallbackAssetProvider {
     primary: Arc<dyn AssetProvider>,
     fallback: Arc<dyn AssetProvider>,
