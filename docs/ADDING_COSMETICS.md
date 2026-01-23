@@ -57,10 +57,14 @@ You need to add a definition entry to the appropriate JSON file in `assets/Cosme
 ### Step 3: Test It
 
 1.  Open `skin.json` in the root directory.
-2.  Update the relevant field with your new ID (e.g., `"FaceAccessory": "MyNewGlasses.Red"`).
+2.  Update the relevant field with your new ID (e.g., `"face_accessory": "MyNewGlasses.Red"`).
 3.  Run the renderer:
-    ```powershell
-    cargo run --bin render-body
+    ```bash
+    # Render a still image to verify the cosmetic
+    cargo run -- --pipeline body --output test_cosmetic.png
+
+    # Or render with a specific camera angle
+    cargo run -- --pipeline body --camera headshot --output test_headshot.png
     ```
 
 ---
@@ -92,7 +96,7 @@ pub struct CosmeticRegistry {
 
 **2. Update `src/cosmetics.rs` (Loader)**
 
-Update `CosmeticRegistry::load_from_assets` to load your new JSON file.
+Update `CosmeticRegistry::load_from_assets` (or `load_from_provider` for asset provider support) to load your new JSON file.
 
 ```rust
 Ok(Self {
@@ -221,7 +225,31 @@ if let Some(ref id_full) = config.skin.gloves {
 > [!TIP]
 > If your cosmetic requires special logic (like Face Accessories having direct textures), you might need to write a custom attachment function in `src/cosmetic_attachment.rs` and call that instead. However, `attach_cosmetic` should handle most common cases including variants and color selection.
 
-### Step 4: Update skin.json (Optional)
+### Step 4: Update PlayerDB Integration (Optional)
+
+If your cosmetic category should be fetchable from PlayerDB, update `src/playerdb.rs`:
+
+1. Add the field to `PlayerDbSkin` struct:
+```rust
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayerDbSkin {
+    // ... existing fields
+    pub gloves: Option<String>, // <--- Add this
+}
+```
+
+2. Map it in `fetch_skin_config`:
+```rust
+Ok(SkinConfig {
+    skin: SkinData {
+        // ... existing fields
+        gloves: skin.gloves, // <--- Add this
+    },
+})
+```
+
+### Step 5: Update skin.json (Optional)
 
 If `skin.json` doesn't already have a field for your new category, you can add it. However, the renderer will work fine if the field is missing (it will just be `None`).
 
@@ -234,9 +262,48 @@ If `skin.json` doesn't already have a field for your new category, you can add i
 }
 ```
 
-### Step 5: Verify
+### Step 6: Verify
 
 1.  Rebuild the project: `cargo build`.
 2.  Add a test item to your new JSON registry.
 3.  Reference that item in `skin.json`.
-4.  Run the renderer and verify it appears.
+4.  Run the renderer and verify it appears:
+    ```bash
+    # Test with body pipeline
+    cargo run -- --pipeline body --output test_new_cosmetic.png
+
+    # Test with animation
+    cargo run -- --pipeline gif --output test_animation.gif
+
+    # Test with PlayerDB skin (if integrated)
+    cargo run -- --skin "PlayerUsername" --output player_render.png
+    ```
+
+---
+
+## Cosmetic Categories Reference
+
+The following cosmetic categories are currently supported:
+
+| Category | JSON File | skin.json Field | Description |
+|----------|-----------|-----------------|-------------|
+| Body Characteristic | `BodyCharacteristics.json` | `body_characteristic` | Base body type |
+| Face | `Faces.json` | `face` | Facial features |
+| Eyes | `Eyes.json` | `eyes` | Eye styles |
+| Eyebrows | `Eyebrows.json` | `eyebrows` | Eyebrow styles |
+| Mouth | `Mouths.json` | `mouth` | Mouth styles |
+| Ears | `Ears.json` | `ears` | Ear styles |
+| Haircut | `Haircuts.json` | `haircut` | Hair styles |
+| Facial Hair | `FacialHair.json` | `facial_hair` | Beards, mustaches |
+| Head Accessory | `HeadAccessory.json` | `head_accessory` | Hats, helmets |
+| Face Accessory | `FaceAccessory.json` | `face_accessory` | Glasses, masks |
+| Ear Accessory | `EarAccessory.json` | `ear_accessory` | Earrings |
+| Underwear | `Underwear.json` | `underwear` | Base layer |
+| Undertop | `Undertops.json` | `undertop` | Under shirts |
+| Overtop | `Overtops.json` | `overtop` | Over shirts, jackets |
+| Pants | `Pants.json` | `pants` | Leg wear |
+| Overpants | `Overpants.json` | `overpants` | Over pants, skirts |
+| Shoes | `Shoes.json` | `shoes` | Footwear |
+| Gloves | `Gloves.json` | `gloves` | Hand wear |
+| Cape | `Capes.json` | `cape` | Back accessories |
+| Skin Feature | `SkinFeatures.json` | `skin_feature` | Tattoos, markings |
