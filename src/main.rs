@@ -32,9 +32,17 @@ fn main() {
         None
     };
 
+    let asset_provider = asset_provider::resolve_asset_provider();
     log_info!("Loading blockymodel from: {:?}", model_path);
 
-    let model = match models::parse_blockymodel_from_file(&model_path) {
+    let model_bytes = match asset_provider.read_bytes(&model_path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            log_error!("Error reading blockymodel: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let model = match models::parse_blockymodel_from_bytes(&model_bytes) {
         Ok(m) => m,
         Err(e) => {
             log_error!("Error parsing blockymodel: {}", e);
@@ -74,7 +82,14 @@ fn main() {
 
     let texture = if let Some(ref tex_path) = texture_path {
         log_info!("Loading texture from: {:?}", tex_path);
-        match texture::Texture::from_file(tex_path) {
+        let texture_bytes = match asset_provider.read_bytes(tex_path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                log_error!("Error reading texture: {}", e);
+                std::process::exit(1);
+            }
+        };
+        match texture::Texture::from_bytes(&texture_bytes) {
             Ok(t) => t,
             Err(e) => {
                 log_error!("Error loading texture: {}", e);

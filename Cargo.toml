@@ -13,10 +13,6 @@ name = "hytale-renderer"
 path = "src/main.rs"
 
 [[bin]]
-name = "render-pelvis"
-path = "src/bin/render_body.rs"
-
-[[bin]]
 name = "render-body"
 path = "src/bin/render_body.rs"
 
@@ -35,11 +31,12 @@ image = { version = "0.25", default-features = false, features = ["png", "gif"] 
 glam = "0.28"
 clap = { version = "4.4", features = ["derive"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+zip = "0.6.6"
 
 [dev-dependencies]
 # Test utilities if needed
 
 [profile.release]
 codegen-units = 1
-opt-level = "s"
+opt-level = 3
 lto = true

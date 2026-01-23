@@ -218,6 +218,7 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
 fn main() -> Result<()> {
     let args = Args::parse();
     let assets_dir = PathBuf::from("assets");
+    let asset_provider = asset_provider::resolve_asset_provider();
 
     let model_path = PathBuf::from(&args.model);
     let skin_config_path = PathBuf::from(&args.skin_config);
@@ -240,9 +241,13 @@ fn main() -> Result<()> {
     log_info!("");
 
     log_info!("Loading cosmetic registry...");
-    let registry = Arc::new(cosmetics::CosmeticRegistry::load_from_assets(&assets_dir)?);
+    let registry = Arc::new(cosmetics::CosmeticRegistry::load_from_provider(
+        &assets_dir,
+        asset_provider.as_ref(),
+    )?);
 
-    let image = image::open(&player_texture_path)
+    let texture_bytes = asset_provider.read_bytes(&player_texture_path)?;
+    let image = image::load_from_memory(&texture_bytes)
         .map_err(|e| Error::Parse(format!("Failed to load texture: {}", e)))?;
     let texture_dimensions = texture::Texture::from_image(image).dimensions();
 
@@ -290,7 +295,8 @@ fn main() -> Result<()> {
         }
 
         log_info!("Loading animation metadata from {:?}...", anim_path);
-        let animation = models::parse_blockyanim_from_file(anim_path)
+        let animation_bytes = asset_provider.read_bytes(anim_path)?;
+        let animation = models::parse_blockyanim_from_bytes(&animation_bytes)
             .map_err(|e| Error::Parse(e.to_string()))?;
 
         let animation_duration = animation.duration.max(1);
@@ -350,6 +356,7 @@ fn main() -> Result<()> {
                 let next_frame = &next_frame;
                 let error_flag = &error_flag;
                 let registry = Arc::clone(&registry);
+                let asset_provider = Arc::clone(&asset_provider);
                 let model_path = model_path.clone();
                 let anim_path = anim_path.clone();
                 let fallbacks_path = fallbacks_path.clone();
@@ -360,12 +367,13 @@ fn main() -> Result<()> {
                 let skin_override = skin_override.clone();
 
                 scope.spawn(move || {
-                    let renderer = match render_pipeline::BodyRenderer::new(
+                    let renderer = match render_pipeline::BodyRenderer::new_with_provider(
                         &model_path,
                         &anim_path,
                         registry,
                         Some(&fallbacks_path),
                         texture_dimensions,
+                        Arc::clone(&asset_provider),
                     ) {
                         Ok(renderer) => renderer,
                         Err(error) => {
@@ -395,7 +403,15 @@ fn main() -> Result<()> {
                         }
                     };
 
-                    let base_texture = match texture::Texture::from_file(&player_texture_path) {
+                    let base_texture_bytes = match asset_provider.read_bytes(&player_texture_path) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            error_flag.store(true, Ordering::Relaxed);
+                            let _ = tx.send(Err((0, error)));
+                            return;
+                        }
+                    };
+                    let base_texture = match texture::Texture::from_bytes(&base_texture_bytes) {
                         Ok(texture) => texture,
                         Err(error) => {
                             error_flag.store(true, Ordering::Relaxed);

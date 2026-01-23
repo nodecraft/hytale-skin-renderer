@@ -7,6 +7,7 @@ fn main() -> Result<()> {
     // Paths
     let assets_dir = Path::new("assets");
     let common_dir = assets_dir.join("Common");
+    let asset_provider = asset_provider::resolve_asset_provider();
 
     let model_path = common_dir.join("Characters/Player.blockymodel");
     let anim_path = common_dir.join("Characters/Animations/Default/Idle.blockyanim");
@@ -17,19 +18,24 @@ fn main() -> Result<()> {
     let output_path = "all_views_render-{}.png";
 
     log_info!("Loading cosmetic registry...");
-    let registry = Arc::new(cosmetics::CosmeticRegistry::load_from_assets(assets_dir)?);
+    let registry = Arc::new(cosmetics::CosmeticRegistry::load_from_provider(
+        assets_dir,
+        asset_provider.as_ref(),
+    )?);
 
-    let image = image::open(&player_texture_path)
+    let texture_bytes = asset_provider.read_bytes(&player_texture_path)?;
+    let image = image::load_from_memory(&texture_bytes)
         .map_err(|e| crate::Error::Parse(format!("Failed to load texture: {}", e)))?;
     let texture_dimensions = hytale_skin_renderer::texture::Texture::from_image(image).dimensions();
 
     log_info!("Initializing body renderer...");
-    let renderer = render_pipeline::BodyRenderer::new(
+    let renderer = render_pipeline::BodyRenderer::new_with_provider(
         &model_path,
         &anim_path,
         registry,
         Some(&fallbacks_path),
         texture_dimensions,
+        Arc::clone(&asset_provider),
     )?;
 
     log_info!("Applying skin configuration...");
@@ -83,9 +89,18 @@ fn main() -> Result<()> {
 
     log_info!("Saving output to {:?}", output_path);
     output::export_png(&image, Path::new(&output_path.replace("{}", "headshot")))?;
-    output::export_png(&image2, Path::new(&output_path.replace("{}", "isometric_head")))?;
-    output::export_png(&image3, Path::new(&output_path.replace("{}", "player_bust")))?;
-    output::export_png(&image4, Path::new(&output_path.replace("{}", "front_right")))?;
+    output::export_png(
+        &image2,
+        Path::new(&output_path.replace("{}", "isometric_head")),
+    )?;
+    output::export_png(
+        &image3,
+        Path::new(&output_path.replace("{}", "player_bust")),
+    )?;
+    output::export_png(
+        &image4,
+        Path::new(&output_path.replace("{}", "front_right")),
+    )?;
 
     log_info!("Done!");
     Ok(())
