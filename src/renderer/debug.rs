@@ -8,6 +8,7 @@ use super::math::barycentric_coords;
 #[derive(Clone)]
 pub(crate) struct RenderFace {
     pub screen_vertices: Vec<(f32, f32, f32)>, // (x, y, depth)
+    pub ndc_depths: Vec<f32>,
     pub texture_face: String,
     pub face_data: crate::geometry::Face,
     pub shape: Option<crate::models::Shape>, // Store shape for texture layout access

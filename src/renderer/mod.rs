@@ -245,6 +245,7 @@ fn build_render_faces(
 
             // Project clipped vertices to screen space
             let mut screen_vertices = Vec::with_capacity(clipped_vertices.len());
+            let mut ndc_depths = Vec::with_capacity(clipped_vertices.len());
             let mut face_vertices_world = Vec::with_capacity(clipped_vertices.len());
 
             for clip_vertex in &clipped_vertices {
@@ -254,6 +255,7 @@ fn build_render_faces(
                     clip_vertex.clip_pos.y / clip_vertex.clip_pos.w,
                     clip_vertex.clip_pos.z / clip_vertex.clip_pos.w,
                 );
+                let depth_ndc = ((ndc.z + 1.0) * 0.5).clamp(0.0, 1.0);
 
                 // Convert to screen space
                 let screen_x = (ndc.x + 1.0) * half_width;
@@ -268,6 +270,7 @@ fn build_render_faces(
                 let view_depth = camera.calculate_depth(world_pos_vec3);
 
                 screen_vertices.push((screen_x, screen_y, view_depth));
+                ndc_depths.push(depth_ndc);
 
                 // Rebuild face vertex list for rendering
                 face_vertices_world.push(crate::geometry::Vertex {
@@ -322,6 +325,7 @@ fn build_render_faces(
 
                 render_faces.push(RenderFace {
                     screen_vertices,
+                    ndc_depths,
                     texture_face: face.texture_face.clone(),
                     face_data: clipped_face,
                     shape: shape.clone(),

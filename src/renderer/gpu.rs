@@ -12,7 +12,6 @@ use std::sync::{Mutex, OnceLock};
 use wgpu::util::DeviceExt;
 
 const GRADIENT_WIDTH: u32 = 256;
-const DEPTH_BIAS: f32 = 0.001;
 const BILINEAR_EPSILON: f32 = 0.001;
 
 #[repr(C)]
@@ -115,7 +114,7 @@ struct GpuRenderer {
     gradient_cache: Option<GradientCache>,
     render_cache: Option<RenderCache>,
     readback_cache: Option<ReadbackCache>,
-    texture_cache: HashMap<usize, CachedTexture>,
+    texture_cache: HashMap<u64, CachedTexture>,
     downscale_pipeline: DownscalePipeline,
 }
 
@@ -395,17 +394,13 @@ impl GpuRenderer {
         Ok(())
     }
 
-    fn ensure_texture(&mut self, texture: &Texture) -> Result<usize> {
-        let key = texture as *const Texture as usize;
+    fn ensure_texture(&mut self, texture: &Texture) -> Result<u64> {
         let (width, height) = texture.dimensions();
-        let needs_upload = match self.texture_cache.get(&key) {
-            Some(cache) => cache.width != width || cache.height != height,
-            None => true,
-        };
+        let texture_image = texture.to_rgba8();
+        let texture_data = texture_image.into_raw();
+        let texture_hash = hash_texture_data(&texture_data, width, height);
 
-        if needs_upload {
-            let texture_image = texture.to_rgba8();
-            let texture_data = texture_image.into_raw();
+        if !self.texture_cache.contains_key(&texture_hash) {
             let gpu_texture = upload_texture(
                 &self.device,
                 &self.queue,
@@ -416,7 +411,7 @@ impl GpuRenderer {
             );
             let view = gpu_texture.create_view(&wgpu::TextureViewDescriptor::default());
             self.texture_cache.insert(
-                key,
+                texture_hash,
                 CachedTexture {
                     _texture: gpu_texture,
                     view,
@@ -425,7 +420,8 @@ impl GpuRenderer {
                 },
             );
         }
-        Ok(key)
+
+        Ok(texture_hash)
     }
 
     fn ensure_render_cache(&mut self, width: u32, height: u32) -> Result<()> {
@@ -561,7 +557,7 @@ pub(crate) fn render_scene_gpu(
     output_height: u32,
     tint_config: Option<&TintConfig>,
     config: RenderConfig,
-    depth_range: (f32, f32),
+    _depth_range: (f32, f32),
 ) -> Result<RgbaImage> {
     if render_faces.is_empty() {
         return Ok(RgbaImage::new(output_width, output_height));
@@ -572,8 +568,6 @@ pub(crate) fn render_scene_gpu(
     let mut texture_batches: Vec<TextureBatch> = Vec::new();
     let mut texture_indices: HashMap<usize, usize> = HashMap::new();
 
-    let (near, far) = sanitize_depth_range(depth_range);
-    let depth_span = (far - near).max(0.0001);
     let half_width = (output_width.max(1) as f32) * 0.5;
     let half_height = (output_height.max(1) as f32) * 0.5;
 
@@ -683,11 +677,10 @@ pub(crate) fn render_scene_gpu(
         for i in 1..(vertices.len() - 1) {
             let indices = [0usize, i, i + 1];
             for &idx in &indices {
-                let (screen_x, screen_y, depth) = vertices[idx];
+                let (screen_x, screen_y, _depth) = vertices[idx];
                 let ndc_x = screen_x / half_width - 1.0;
                 let ndc_y = 1.0 - screen_y / half_height;
-                let depth_norm = ((depth - DEPTH_BIAS) - near) / depth_span;
-                let depth_norm = depth_norm.clamp(0.0, 1.0);
+                let depth_norm = render_face.ndc_depths.get(idx).copied().unwrap_or(0.0);
                 let (uv_x, uv_y) = face_uvs[idx];
                 batch.vertices.push(GpuVertex {
                     position: [ndc_x, ndc_y, depth_norm],
@@ -727,11 +720,11 @@ pub(crate) fn render_scene_gpu(
         if batch.vertices.is_empty() {
             continue;
         }
-        let texture_key = renderer.ensure_texture(batch.texture)?;
+        let texture_hash = renderer.ensure_texture(batch.texture)?;
         let (texture_view, texture_width, texture_height, gradient_view) = {
             let cache = renderer
                 .texture_cache
-                .get(&texture_key)
+                .get(&texture_hash)
                 .ok_or_else(|| Error::Parse("GPU texture cache missing".to_string()))?;
             let gradient = renderer
                 .gradient_cache
@@ -940,15 +933,6 @@ pub(crate) fn render_scene_gpu(
     )
 }
 
-fn sanitize_depth_range(depth_range: (f32, f32)) -> (f32, f32) {
-    let (near, far) = depth_range;
-    if near.is_finite() && far.is_finite() && far > near {
-        (near, far)
-    } else {
-        (0.1, 1000.0)
-    }
-}
-
 fn register_gradient(
     gradient: &TintGradient,
     gradients: &mut Vec<TintGradient>,
@@ -971,6 +955,14 @@ fn gradient_rows(gradient_count: usize) -> u32 {
 fn hash_gradient_data(data: &[u8], rows: u32) -> u64 {
     let mut hasher = DefaultHasher::new();
     rows.hash(&mut hasher);
+    data.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn hash_texture_data(data: &[u8], width: u32, height: u32) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    width.hash(&mut hasher);
+    height.hash(&mut hasher);
     data.hash(&mut hasher);
     hasher.finish()
 }
