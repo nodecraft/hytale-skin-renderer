@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2021"
 authors = ["Matt Artist <matt.a@nodecraft.com>"]
 default-run = "hytale-renderer"
+license = "MIT"
+description = "A high-performance Rust library and CLI tool for rendering Hytale character skins and animations."
+homepage = "https://nodecraft.com"
+repository = "https://github.com/nodecraft/hytale-skin-renderer"
+keywords = ["hytale", "skin", "renderer", "rust"]
+categories = ["development", "cli"]
+license-file = "LICENSE"
+readme = "README.md"
 
 [lib]
 name = "hytale_skin_renderer"

@@ -25,8 +25,8 @@ A high-performance Rust library and CLI tool for rendering Hytale character skin
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/HytaleSkinRenderer.git
-cd HytaleSkinRenderer
+git clone https://github.com/nodecraft/hytale-skin-renderer.git
+cd hytale-skin-renderer
 
 # Build release binary
 cargo build --release
@@ -168,7 +168,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-hytale-skin-renderer = { path = "path/to/HytaleSkinRenderer" }
+hytale-skin-renderer = { path = "path/to/hytale-skin-renderer" }
 ```
 
 ### Basic Example
