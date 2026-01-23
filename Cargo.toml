@@ -2,7 +2,7 @@
 name = "hytale-skin-renderer"
 version = "0.1.0"
 edition = "2021"
-authors = ["HytaleSkinRenderer Contributors"]
+authors = ["Matt Artist <matt.a@nodecraft.com>"]
 default-run = "hytale-renderer"
 
 [lib]
